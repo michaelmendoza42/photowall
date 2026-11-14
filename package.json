@@ -23,6 +23,8 @@
     "playwright:serve": "npm run fixtures:generate && npm run build && npm start",
     "fixtures:generate": "tsx scripts/generate-fixtures.ts",
     "layout:viz": "tsx scripts/visualize-layout.ts",
+    "viz:packer": "vite --config tools/packer-visualizer/vite.config.ts",
+    "report:packer": "vitest run --config tools/packer-visualizer/report.config.ts",
     "curation:reconcile": "tsx --env-file-if-exists=.env scripts/reconcile-curation.ts"
   },
   "dependencies": {

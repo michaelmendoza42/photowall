@@ -11,7 +11,7 @@ import type { FrameMat, FrameStyle, RandomFramePool, WallSpacing } from '../../.
 import { FEATURED_VIEWPORT_SHARE, featuredTileSize } from './featuredGeometry.js';
 import { resolvePhotoFrame } from './featuredFrames.js';
 import { insetByGap, WALL_GAP_RATIO } from './wallSpacing.js';
-import { buildGalleryWallLayout } from './galleryWall.js';
+import { buildGalleryWallLayout, type GalleryTraceEvent } from './galleryWall.js';
 import {
   buildRadialWallLayout,
   groupPhotosByDirectory,
@@ -92,6 +92,8 @@ export function buildWallLayout(input: {
   featuredPhotoIds?: ReadonlySet<string>;
   featuredBox: { width: number; height: number } | null;
   spacing: WallSpacing;
+  /** Watches the framed wall's packer step by step (the packer visualizer). */
+  trace?: (event: GalleryTraceEvent) => void;
 }): WallLayout {
   const { photos, groupedFoundation = null, featuredPhotoIds, featuredBox, spacing } = input;
   const boxWidth = featuredBox?.width ?? 0;
@@ -131,6 +133,7 @@ export function buildWallLayout(input: {
         maxRowHeight: options.maxRowHeight,
         ...(boxWidth > 0 && boxHeight > 0 ? { heroBox } : {}),
         ...(maxTileHeight ? { maxTileHeight } : {}),
+        ...(input.trace ? { trace: input.trace } : {}),
       })
     : buildRadialWallLayout({
         ...options,

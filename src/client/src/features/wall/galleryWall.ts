@@ -46,7 +46,38 @@ export interface GalleryWallOptions {
   heroBox?: { width: number; height: number };
   /** The tallest a cell of a given width may be (the cap set by the featured photo). */
   maxTileHeight?: (width: number) => number;
+  /**
+   * Called with each step the packer takes, in order, for the packer
+   * visualizer (tools/packer-visualizer). Positions are wall px, cells
+   * before the gap inset.
+   */
+  trace?: (event: GalleryTraceEvent) => void;
 }
+
+/** One step of the packer, for the visualizer. */
+export type GalleryTraceEvent =
+  | { type: 'edge'; tops: number[]; cellWidth: number }
+  | {
+      type: 'hang';
+      id: number;
+      sweep: 'down' | 'up';
+      x: number;
+      y: number;
+      width: number;
+      height: number;
+      /** The height its photo's own shape wanted. */
+      natural: number;
+      photoId: string;
+      starred: boolean;
+      large: boolean;
+      repeat: boolean;
+      /** How it was chosen. */
+      via: string;
+    }
+  | { type: 'resize'; id: number; y: number; height: number; why: string }
+  | { type: 'bare'; sweep: 'down' | 'up'; x: number; y: number; width: number; height: number; why: string }
+  | { type: 'featured'; x: number; y: number; width: number; height: number; photoId: string }
+  | { type: 'wall'; width: number; height: number; columnWidth: number; gap: number };
 
 /** Grid cells per usual column width. */
 const UNITS_PER_COLUMN = 4;
@@ -98,6 +129,7 @@ const UNDER_HERO_MAX_SHRINK = 0.35;
 const UNDER_HERO_MAX_GROW = 0.6;
 /** Frames ending level may line up across this many usual column widths. */
 const LEVEL_LINE_LIMIT_COLUMNS = 2.5;
+const LEVEL_LINE_LIMIT = LEVEL_LINE_LIMIT_COLUMNS * UNITS_PER_COLUMN;
 /** Larger photos considered alongside the ordinary lookahead, when one is due. */
 const LARGE_LOOKAHEAD = 2;
 /** How much a frame may be stretched (share of its height) to end a seam below it. */
@@ -148,6 +180,8 @@ const EMPTY: RadialWallLayout = {
 };
 
 interface Cell {
+  /** For the visualizer's trace. */
+  id: number;
   x: number;
   y: number;
   width: number;
@@ -245,7 +279,8 @@ export function buildGalleryWallLayout(options: GalleryWallOptions): RadialWallL
       .map((photo) => photo.id),
   );
 
-  const pack = (height: number): Pass => {
+  const pack = (height: number, trace?: (event: GalleryTraceEvent) => void): Pass => {
+    let nextId = 0;
     const scaleY = startHeight / height;
     const repeatPools = groups.map((_, index) => othersOf(index));
     const queues = repeatPools.map((pool) => pool.filter((photo) => !hangsLarge.has(photo.id)));
@@ -320,7 +355,17 @@ export function buildGalleryWallLayout(options: GalleryWallOptions): RadialWallL
       /** The middle the wall grows out from (grid cells across, wall rows down). */
       center: { x: number; y: number },
       edges: readonly HeroBlock[] = [],
+      /** Packs upward (mirrored rows), for the trace. */
+      flip = false,
     ) => {
+      const sweepName = flip ? 'up' : 'down';
+      /** A span of this sweep's rows as wall px (top and height). */
+      const realSpan = (y: number, h: number) => ({ y: (flip ? toRealTop(y + h) : y) * row, height: h * row });
+      const traceResize = (cell: Cell, why: string) =>
+        trace?.({ type: 'resize', id: cell.id, ...realSpan(cell.y, cell.height), why });
+      const traceBare = (x: number, w: number, from: number, to: number, why: string) => {
+        if (to > from) trace?.({ type: 'bare', sweep: sweepName, x: x * unit, width: w * unit, ...realSpan(from, to - from), why });
+      };
       const heights = init.slice();
       /** Per grid column: the cell whose bottom forms the skyline there (-1 none, -2 a hero). */
       const above = new Array<number>(width).fill(-1);
@@ -406,6 +451,7 @@ export function buildGalleryWallLayout(options: GalleryWallOptions): RadialWallL
           const cell = cells[index]!;
           cell.height = target - cell.y;
           crossLines(cell.x, cell.x + cell.width, target);
+          traceResize(cell, 'level');
         }
         for (let x = start; x <= end; x += 1) heights[x] = target;
         return true;
@@ -423,8 +469,23 @@ export function buildGalleryWallLayout(options: GalleryWallOptions): RadialWallL
         return (leftPart > 0 && leftPart < minWidth) || (rightPart > 0 && rightPart < minWidth);
       };
       /** Hang a frame: it becomes the skyline under it. */
-      const hang = (cell: Cell) => {
-        cells.push(cell);
+      const hang = (cell: Omit<Cell, 'id'>, via: string) => {
+        const hung: Cell = { ...cell, id: nextId++ };
+        cells.push(hung);
+        trace?.({
+          type: 'hang',
+          id: hung.id,
+          sweep: sweepName,
+          x: cell.x * unit,
+          width: cell.width * unit,
+          ...realSpan(cell.y, cell.height),
+          natural: cell.natural * row,
+          photoId: cell.photo.id,
+          starred: cell.photo.starred === true,
+          large: cell.large,
+          repeat: cell.repeat,
+          via,
+        });
         for (let x = cell.x; x < cell.x + cell.width; x += 1) {
           heights[x] = cell.y + cell.height;
           above[x] = cells.length - 1;
@@ -486,6 +547,7 @@ export function buildGalleryWallLayout(options: GalleryWallOptions): RadialWallL
           if (cell.y + cell.height !== best.level) {
             cell.height = best.level - cell.y;
             crossLines(cell.x, cell.x + cell.width, best.level);
+            traceResize(cell, 'make-room');
           }
           heights[i] = best.level;
         }
@@ -558,7 +620,10 @@ export function buildGalleryWallLayout(options: GalleryWallOptions): RadialWallL
           // stretching the frames above (more mat, never a crop), or leave
           // it bare wall: a wider gap there, never an overlap.
           const target = Math.min(neighbourHeights(start, end, top)[0] ?? limit, ceilingFor(start, length, top));
-          if (!stretchTo(start, end, target)) for (let x = start; x <= end; x += 1) heights[x] = target;
+          if (!stretchTo(start, end, target)) {
+            traceBare(start, length, top, target, 'sliver');
+            for (let x = start; x <= end; x += 1) heights[x] = target;
+          }
           absorbHeroes(start, end + 1);
           return true;
         }
@@ -595,7 +660,7 @@ export function buildGalleryWallLayout(options: GalleryWallOptions): RadialWallL
           if (room) {
             heads[group] = heads[group]! + 1;
             photosLeft -= 1;
-            hang({ x: room.x, y: room.level, width: room.w, height: room.h, natural: room.natural, group, photo: nextOrdinary, repeat: false, large: false });
+            hang({ x: room.x, y: room.level, width: room.w, height: room.h, natural: room.natural, group, photo: nextOrdinary, repeat: false, large: false }, 'room-favorite');
             return true;
           }
         }
@@ -628,6 +693,7 @@ export function buildGalleryWallLayout(options: GalleryWallOptions): RadialWallL
           score: number;
           large: boolean;
           seamy: boolean;
+          mode: string;
         } | null = null;
         const leftLevel = start > 0 ? heights[start - 1]! : -1;
         const rightLevel = end + 1 < width ? heights[end + 1]! : -1;
@@ -724,7 +790,7 @@ export function buildGalleryWallLayout(options: GalleryWallOptions): RadialWallL
                   // Then: hang larger photos larger, fit the photo, keep photos
                   // in their order, fill the stretch, and keep sizes near usual.
                   // A level line running long across the wall is a seam too.
-                  const line = levelLine(x, w, bottom) - LEVEL_LINE_LIMIT_COLUMNS * UNITS_PER_COLUMN;
+                  const line = levelLine(x, w, bottom) - LEVEL_LINE_LIMIT;
                   if (line > 0) seam += 60 + line * 4;
                   const score =
                     seam -
@@ -738,7 +804,7 @@ export function buildGalleryWallLayout(options: GalleryWallOptions): RadialWallL
                     Math.abs(x + w / 2 - center.x) * 0.5 +
                     // Small frames only where nothing else fits.
                     (w < minWidth ? 30 : 0);
-                  if (!best || score < best.score) best = { x, w, h, candidate, score, large, seamy: seam > 0 };
+                  if (!best || score < best.score) best = { x, w, h, candidate, score, large, seamy: seam > 0, mode };
                 }
               }
             }
@@ -770,7 +836,7 @@ export function buildGalleryWallLayout(options: GalleryWallOptions): RadialWallL
               photo,
               repeat: false,
               large: LARGE_WIDTHS.includes(room.w),
-            });
+            }, 'room-large');
             return true;
           }
           // No room for it two columns wide near the middle after a few
@@ -809,6 +875,9 @@ export function buildGalleryWallLayout(options: GalleryWallOptions): RadialWallL
               if (cell && cell.y + cell.height === top && cell.x >= start && cell.x + cell.width <= end + 1 && canGrow(index, target, UNDER_HERO_MAX_GROW)) {
                 cell.height = target - cell.y;
                 crossLines(cell.x, cell.x + cell.width, target);
+                traceResize(cell, 'close-gap');
+              } else if (heights[x] === top) {
+                traceBare(x, 1, top, target, 'no-frame-fits');
               }
               heights[x] = target;
             }
@@ -840,7 +909,7 @@ export function buildGalleryWallLayout(options: GalleryWallOptions): RadialWallL
           photo,
           repeat,
           large: best.large,
-        });
+        }, `choice-${best.mode}`);
         return true;
       };
       let done = false;
@@ -917,7 +986,8 @@ export function buildGalleryWallLayout(options: GalleryWallOptions): RadialWallL
     // The upward sweep packs mirrored: its rows count up from the edge.
     const mirror = highestEdge;
     const mirrored = aboveEdge.map((hero) => ({ ...hero, y: mirror - (hero.y + hero.height) }));
-    const up = makeSweep(edgeTop.map((top) => mirror - top), mirror, mirrored, (top) => mirror - top, center);
+    const up = makeSweep(edgeTop.map((top) => mirror - top), mirror, mirrored, (top) => mirror - top, center, [], true);
+    trace?.({ type: 'edge', tops: edgeTop.map((top) => top * row), cellWidth: unit });
     if (central) {
       // Above the featured photo the lines along its sides carry on too.
       up.carryLine(central.x, mirror - central.y - central.height);
@@ -939,6 +1009,10 @@ export function buildGalleryWallLayout(options: GalleryWallOptions): RadialWallL
       ...below,
       ...mirrored.map((hero) => ({ ...hero, y: mirror - (hero.y + hero.height) })),
     ];
+    for (const hero of placed) {
+      trace?.({ type: 'featured', x: hero.x * unit, y: hero.y * row, width: hero.width * unit, height: hero.height * row, photoId: hero.photo.id });
+    }
+    trace?.({ type: 'wall', width: width * unit, height: height * row, columnWidth: options.columnWidth, gap });
     return { cells, heroes: placed, photosLeft };
   };
 
@@ -962,6 +1036,9 @@ export function buildGalleryWallLayout(options: GalleryWallOptions): RadialWallL
       pass = tried;
     }
   }
+
+  // The visualizer watches the chosen height packed once more, step by step.
+  if (options.trace) pass = pack(height, options.trace);
 
   const slots: Slot[] = [];
   const spanned = new Map<string, PhotoQueryRecord>();
