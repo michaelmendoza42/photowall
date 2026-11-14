@@ -54,6 +54,29 @@ export interface GalleryWallOptions {
   trace?: (event: GalleryTraceEvent) => void;
 }
 
+/** One way the packer could fill a stretch, as scored (lower is better). */
+export interface DecisionOption {
+  photoId: string;
+  /** Where the photo came from: the ordinary line, the larger photos, or repeats. */
+  from: string;
+  /** How far down its line the photo was. */
+  offset: number;
+  /** The frame it would hang in, wall px (before the gap inset). */
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  /** The height the photo's own shape wanted. */
+  natural: number;
+  /** Which height was tried: its own, level with a neighbour, or meeting a featured photo. */
+  tried: string;
+  mode: string;
+  score: number;
+  /** The score's parts, by name. */
+  parts: Record<string, number>;
+  chosen?: boolean;
+}
+
 /** One step of the packer, for the visualizer. */
 export type GalleryTraceEvent =
   | { type: 'edge'; tops: number[]; cellWidth: number }
@@ -73,6 +96,19 @@ export type GalleryTraceEvent =
       repeat: boolean;
       /** How it was chosen. */
       via: string;
+    }
+  | {
+      type: 'decision';
+      sweep: 'down' | 'up';
+      /** The stretch of skyline being filled, wall px. */
+      stretch: { x: number; y: number; width: number };
+      /** What the step did. */
+      outcome: string;
+      /** The best-scoring options considered (lowest score first), and how many in all. */
+      options: DecisionOption[];
+      optionCount: number;
+      /** Options thrown out before scoring, by reason. */
+      rejected: Record<string, number>;
     }
   | { type: 'resize'; id: number; y: number; height: number; why: string }
   | { type: 'bare'; sweep: 'down' | 'up'; x: number; y: number; width: number; height: number; why: string }
@@ -144,6 +180,8 @@ const HEIGHT_ATTEMPTS = 24;
 /** Halving steps between a height that fits and one that doesn't. */
 const HEIGHT_SEARCH_STEPS = 6;
 const SHUFFLE_SEED = 'gallery-wall';
+/** Options the trace keeps per step (the best-scoring ones). */
+const DECISION_OPTIONS_SHOWN = 24;
 /**
  * Past the middle zone (the featured photo and the favorites), the wall
  * grows outward in an ellipse this much wider than tall: it reaches the
@@ -365,6 +403,48 @@ export function buildGalleryWallLayout(options: GalleryWallOptions): RadialWallL
         trace?.({ type: 'resize', id: cell.id, ...realSpan(cell.y, cell.height), why });
       const traceBare = (x: number, w: number, from: number, to: number, why: string) => {
         if (to > from) trace?.({ type: 'bare', sweep: sweepName, x: x * unit, width: w * unit, ...realSpan(from, to - from), why });
+      };
+      // The step under way, for the trace: its stretch, the options scored
+      // and the ones thrown out.
+      let stepStretch = { x: 0, y: 0, width: 0 };
+      let stepOptions: DecisionOption[] = [];
+      let stepRejected: Record<string, number> = {};
+      const reject = (reason: string) => {
+        if (trace) stepRejected[reason] = (stepRejected[reason] ?? 0) + 1;
+      };
+      /** A frame hung in room made for it, as an option for the trace. */
+      const roomOption = (photo: PhotoQueryRecord, from: string, room: { x: number; w: number; level: number; h: number; natural: number; cost: number }): DecisionOption | undefined =>
+        trace
+          ? {
+              photoId: photo.id,
+              from,
+              offset: 0,
+              x: room.x * unit,
+              y: realSpan(room.level, room.h).y,
+              width: room.w * unit,
+              height: room.h * row,
+              natural: room.natural * row,
+              tried: 'room made: frames below stretched level',
+              mode: 'room',
+              score: 0,
+              parts: { 'stretching below (rows)': room.cost },
+            }
+          : undefined;
+      const traceDecision = (outcome: string, chosen?: DecisionOption) => {
+        if (!trace) return;
+        if (chosen) chosen.chosen = true;
+        const sorted = stepOptions.slice().sort((a, b) => a.score - b.score);
+        const shown = sorted.slice(0, DECISION_OPTIONS_SHOWN);
+        if (chosen && !shown.includes(chosen)) shown.push(chosen);
+        trace({
+          type: 'decision',
+          sweep: sweepName,
+          stretch: stepStretch,
+          outcome,
+          options: shown,
+          optionCount: stepOptions.length,
+          rejected: stepRejected,
+        });
       };
       const heights = init.slice();
       /** Per grid column: the cell whose bottom forms the skyline there (-1 none, -2 a hero). */
@@ -601,6 +681,11 @@ export function buildGalleryWallLayout(options: GalleryWallOptions): RadialWallL
         if (!next) return false;
         const { start, end, top } = next;
         const length = end - start + 1;
+        if (trace) {
+          stepStretch = { x: start * unit, y: realSpan(top, 0).y, width: length * unit };
+          stepOptions = [];
+          stepRejected = {};
+        }
         const minWidth = Math.min(...WIDTHS);
         // Around a featured photo, smaller frames fill whatever space its
         // edges leave.
@@ -620,6 +705,7 @@ export function buildGalleryWallLayout(options: GalleryWallOptions): RadialWallL
           // stretching the frames above (more mat, never a crop), or leave
           // it bare wall: a wider gap there, never an overlap.
           const target = Math.min(neighbourHeights(start, end, top)[0] ?? limit, ceilingFor(start, length, top));
+          traceDecision('too narrow for any frame: stretch the frames above, or leave bare wall');
           if (!stretchTo(start, end, target)) {
             traceBare(start, length, top, target, 'sliver');
             for (let x = start; x <= end; x += 1) heights[x] = target;
@@ -647,6 +733,7 @@ export function buildGalleryWallLayout(options: GalleryWallOptions): RadialWallL
           const rest = largeQueues[group]!.slice(largeHeads[group]!).filter((photo) => !photo.starred);
           largeQueues[group]!.splice(largeHeads[group]!, largeQueues[group]!.length, ...rest);
           queues[group]!.splice(heads[group]!, 0, ...waiting);
+          traceDecision(`past the middle zone: ${waiting.length} favorites waiting for two columns now hang at the usual size`);
           return true;
         }
         const due = largeDue(group) && (!nextLarge?.starred || next.distance <= middleZone);
@@ -660,6 +747,7 @@ export function buildGalleryWallLayout(options: GalleryWallOptions): RadialWallL
           if (room) {
             heads[group] = heads[group]! + 1;
             photosLeft -= 1;
+            traceDecision('room made for a favorite (stretch too narrow)', roomOption(nextOrdinary, 'queue', room));
             hang({ x: room.x, y: room.level, width: room.w, height: room.h, natural: room.natural, group, photo: nextOrdinary, repeat: false, large: false }, 'room-favorite');
             return true;
           }
@@ -694,6 +782,7 @@ export function buildGalleryWallLayout(options: GalleryWallOptions): RadialWallL
           large: boolean;
           seamy: boolean;
           mode: string;
+          option?: DecisionOption;
         } | null = null;
         const leftLevel = start > 0 ? heights[start - 1]! : -1;
         const rightLevel = end + 1 < width ? heights[end + 1]! : -1;
@@ -724,20 +813,35 @@ export function buildGalleryWallLayout(options: GalleryWallOptions): RadialWallL
               ...(near && length < minWidth ? NEAR_HERO_WIDTHS.filter((w) => w === length) : []),
             ];
             for (const w of choices) {
-              if (w > length) continue;
+              if (w > length) {
+                reject('wider than the space');
+                continue;
+              }
               const rest = length - w;
               // Never leave a sliver too narrow for a frame beside it.
-              if (rest > 0 && rest < minWidth) continue;
+              if (rest > 0 && rest < minWidth) {
+                reject('leaves a sliver beside it');
+                continue;
+              }
               const large = LARGE_WIDTHS.includes(w);
               const natural = heightFor(photo, w);
               // A larger frame that the cap would shrink much isn't larger.
-              if (large && capFor(w) < natural * 0.75) continue;
+              if (large && capFor(w) < natural * 0.75) {
+                reject('too big for the size cap');
+                continue;
+              }
               for (const x of rest > 0 ? [start, end + 1 - w] : [start]) {
                 const room = ceilingFor(x, w, top) - top;
-                if (room < minHeight) continue;
+                if (room < minHeight) {
+                  reject('no room above a featured photo');
+                  continue;
+                }
                 // A favorite hangs larger only near the middle.
                 const fromMiddle = Math.hypot(x + w / 2 - center.x, (toRealTop(top) - center.y) / ROWS_PER_UNIT);
-                if (large && photo.starred && fromMiddle > middleZone) continue;
+                if (large && photo.starred && fromMiddle > middleZone) {
+                  reject('large favorite too far from the middle');
+                  continue;
+                }
                 const underHero = top + room < limit;
                 // Its own height, or ending level with a taller neighbour so the
                 // next frame can hang across the line between them, or meeting
@@ -753,6 +857,7 @@ export function buildGalleryWallLayout(options: GalleryWallOptions): RadialWallL
                   // resort (bare wall there is worse than a shrunk photo).
                   const meetsHero = loose && underHero && tried === room;
                   if (!meetsHero && tried !== natural && (tried < natural * (1 - shrink) || tried > natural * (1 + grow))) {
+                    reject('lining up would stretch or shrink it too far');
                     continue;
                   }
                   let h = Math.min(tried, capFor(w), room);
@@ -763,21 +868,36 @@ export function buildGalleryWallLayout(options: GalleryWallOptions): RadialWallL
                   if (left > 0 && left < minHeight) {
                     if (room <= capFor(w) && ((loose && underHero) || room <= natural * (1 + grow))) h = room;
                     else if (room - minHeight >= natural * (1 - shrink)) h = room - minHeight;
-                    else continue;
+                    else {
+                      reject('leaves a space too short for a frame');
+                      continue;
+                    }
                   }
-                  if (h < minHeight) continue;
+                  if (h < minHeight) {
+                    reject('too short');
+                    continue;
+                  }
                   // A photo squeezed far below its own height floats in mat.
-                  if (!loose && h < natural * (1 - shrink)) continue;
+                  if (!loose && h < natural * (1 - shrink)) {
+                    reject('photo would shrink too much');
+                    continue;
+                  }
                   // A small filler frame never stretches into a thin strip.
-                  if (w < minWidth && h > 2 * w * ROWS_PER_UNIT) continue;
+                  if (w < minWidth && h > 2 * w * ROWS_PER_UNIT) {
+                    reject('filler would be a thin strip');
+                    continue;
+                  }
                   const bottom = top + h;
                   // Ending on a featured photo's top while hanging part-way past
                   // its side would leave a strip beside it too narrow for a frame.
-                  if (!near && obstacles.some((hero) => hero.y === bottom && strandsStrip(hero, x, w))) continue;
+                  if (!near && obstacles.some((hero) => hero.y === bottom && strandsStrip(hero, x, w))) {
+                    reject('strands a strip beside a featured photo');
+                    continue;
+                  }
                   const fit = Math.abs(h - natural) / natural;
                   // A gap running straight past the limit is the worst thing to
                   // leave, unless this frame ends level with the frame across it.
-                  let seam = 0;
+                  let verticalSeam = 0;
                   let levelled = 0;
                   for (const [edge, level] of [[x, x === start ? leftLevel : -1], [x + w, x + w === end + 1 ? rightLevel : -1]] as const) {
                     if (level === bottom) {
@@ -785,26 +905,60 @@ export function buildGalleryWallLayout(options: GalleryWallOptions): RadialWallL
                       continue;
                     }
                     const excess = runAlong(edge, top, bottom) - Math.max(SEAM_LIMIT, h + SEAM_LIMIT / 2);
-                    if (excess > 0) seam += 100 + excess * 2;
+                    if (excess > 0) verticalSeam += 100 + excess * 2;
                   }
                   // Then: hang larger photos larger, fit the photo, keep photos
                   // in their order, fill the stretch, and keep sizes near usual.
                   // A level line running long across the wall is a seam too.
                   const line = levelLine(x, w, bottom) - LEVEL_LINE_LIMIT;
-                  if (line > 0) seam += 60 + line * 4;
-                  const score =
-                    seam -
-                    levelled * 12 +
-                    (wantsLarge && !large ? 40 : 0) +
-                    fit * 40 +
-                    offset * 6 +
-                    (rest > 0 ? 2 : 0) +
-                    (large ? 0 : photo.starred ? (FAVORITE_WIDTHS[0]! - w) * 12 : Math.abs(w - 4) * 1.5) +
+                  const levelSeam = line > 0 ? 60 + line * 4 : 0;
+                  const seam = verticalSeam + levelSeam;
+                  const parts = {
+                    'vertical seam': verticalSeam,
+                    'level line': levelSeam,
+                    'lines up with neighbour': -levelled * 12,
+                    'not hung larger': wantsLarge && !large ? 40 : 0,
+                    'mat (photo fit)': fit * 40,
+                    'out of order': offset * 6,
+                    'leaves part of the stretch': rest > 0 ? 2 : 0,
+                    'size off the usual': large
+                      ? 0
+                      : photo.starred
+                        ? (FAVORITE_WIDTHS[0]! - w) * 12
+                        : Math.abs(w - 4) * 1.5,
                     // Hug the middle: of the stretch's two ends, the nearer.
-                    Math.abs(x + w / 2 - center.x) * 0.5 +
+                    'away from the middle': Math.abs(x + w / 2 - center.x) * 0.5,
                     // Small frames only where nothing else fits.
-                    (w < minWidth ? 30 : 0);
-                  if (!best || score < best.score) best = { x, w, h, candidate, score, large, seamy: seam > 0, mode };
+                    'small filler': w < minWidth ? 30 : 0,
+                  };
+                  let score = 0;
+                  for (const value of Object.values(parts)) score += value;
+                  let option: DecisionOption | undefined;
+                  if (trace) {
+                    option = {
+                      photoId: photo.id,
+                      from: candidates[candidate]!.from,
+                      offset,
+                      x: x * unit,
+                      y: realSpan(top, h).y,
+                      width: w * unit,
+                      height: h * row,
+                      natural: natural * row,
+                      tried:
+                        tried === natural
+                          ? 'own height'
+                          : underHero && tried === room
+                            ? 'meets featured photo'
+                            : x === start && tried === leftLevel - top
+                              ? 'level with left'
+                              : 'level with right',
+                      mode,
+                      score,
+                      parts,
+                    };
+                    stepOptions.push(option);
+                  }
+                  if (!best || score < best.score) best = { x, w, h, candidate, score, large, seamy: seam > 0, mode, option };
                 }
               }
             }
@@ -826,6 +980,10 @@ export function buildGalleryWallLayout(options: GalleryWallOptions): RadialWallL
             largeHeads[group] = largeHeads[group]! + 1;
             largeMisses[group] = 0;
             photosLeft -= 1;
+            traceDecision(
+              LARGE_WIDTHS.includes(room.w) ? 'room made for a photo two columns wide' : 'room made for a favorite',
+              roomOption(photo, 'large', room),
+            );
             hang({
               x: room.x,
               y: room.level,
@@ -848,6 +1006,7 @@ export function buildGalleryWallLayout(options: GalleryWallOptions): RadialWallL
             largeHeads[group] = largeHeads[group]! + 1;
             queues[group]!.splice(heads[group]!, 0, photo);
             largeMisses[group] = 0;
+            traceDecision(`no room near the middle for ${photo.filename} two columns wide after ${LARGE_PATIENCE} tries: it hangs at the usual size`);
             // The line of photos changed under this step's choice: choose again.
             return true;
           }
@@ -858,6 +1017,7 @@ export function buildGalleryWallLayout(options: GalleryWallOptions): RadialWallL
         if (best && best.seamy) {
           const target = neighbourHeights(start, end, top)[0];
           if (target !== undefined && target <= ceilingFor(start, length, top) && stretchTo(start, end, target)) {
+            traceDecision('every option continues a long seam: stretched the frames above level with a neighbour instead');
             absorbHeroes(start, end + 1);
             return true;
           }
@@ -868,6 +1028,7 @@ export function buildGalleryWallLayout(options: GalleryWallOptions): RadialWallL
           // Each frame above that can stretches down to it (mats a little
           // deeper right above a featured photo); the rest stays bare wall.
           const target = Math.min(ceilingFor(start, length, top), neighbourHeights(start, end, top)[0] ?? limit);
+          traceDecision('no option fits: stretch the frames above, or leave bare wall');
           if (!stretchTo(start, end, target)) {
             for (let x = start; x <= end; x += 1) {
               const index = above[x]!;
@@ -899,6 +1060,7 @@ export function buildGalleryWallLayout(options: GalleryWallOptions): RadialWallL
           cursors[group] = head + 1;
           photosLeft -= 1;
         }
+        traceDecision(`picked the best-scoring option (${best.mode} pass)`, best.option);
         hang({
           x: best.x,
           y: top,

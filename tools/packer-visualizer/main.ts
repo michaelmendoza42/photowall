@@ -4,7 +4,9 @@
 import type { PhotoQueryRecord } from '../../src/shared/api/photos.js';
 import type { WallSpacing } from '../../src/shared/api/curation.js';
 import { mediaResourcePath } from '../../src/shared/api/media.js';
-import type { GalleryTraceEvent } from '../../src/client/src/features/wall/galleryWall.js';
+import type { DecisionOption, GalleryTraceEvent } from '../../src/client/src/features/wall/galleryWall.js';
+import { galleryMouldingRatio } from '../../src/client/src/features/wall/featuredFrames.js';
+import { galleryFrameGeometry } from '../../src/client/src/features/wall/wallSpacing.js';
 import type { PackedTile } from '../../src/client/src/features/wall/packer.js';
 import { buildWallLayout, type WallLayout } from '../../src/client/src/features/wall/useRadialWallLayout.js';
 import { measureWall, type Seam } from '../../src/client/src/features/wall/wallMetrics.js';
@@ -56,8 +58,10 @@ interface Run {
   photos: PhotoQueryRecord[];
   layout: WallLayout;
   events: GalleryTraceEvent[];
-  /** Steps: the index into `events` after each hang. */
+  /** Steps: the index into `events` of each decision. */
   steps: number[];
+  /** The step that hung each frame, by frame id. */
+  stepOf: Map<number, number>;
   seams: Seam[];
   columnWidth: number;
   ms: number;
@@ -66,6 +70,9 @@ interface Run {
 let run: Run | null = null;
 let view = { x: 0, y: 0, scale: 0.1 };
 let selected: number | null = null;
+/** The option row the pointer is over in the decision table. */
+let highlighted: number | null = null;
+let shownStep = -1;
 const images = new Map<string, HTMLImageElement>();
 
 // Photos -------------------------------------------------------------------
@@ -170,10 +177,13 @@ async function layOut(): Promise<void> {
     seamLimit: Number($<HTMLInputElement>('seamLimit').value),
   });
   const steps: number[] = [];
+  const stepOf = new Map<number, number>();
   events.forEach((event, index) => {
-    if (event.type === 'hang') steps.push(index + 1);
+    if (event.type === 'decision') steps.push(index);
+    if (event.type === 'hang') stepOf.set(event.id, steps.length);
   });
-  run = { photos, layout, events, steps, seams: metrics.seams, columnWidth, ms };
+  run = { photos, layout, events, steps, stepOf, seams: metrics.seams, columnWidth, ms };
+  highlighted = null;
   $('time').textContent = `${ms.toFixed(0)} ms`;
   $('status').textContent = `${photos.length} photos, ${tiles.length} tiles${spacing === 'framed' ? '' : ' (steps and colours: frames only)'}`;
   const slider = $<HTMLInputElement>('step');
@@ -190,7 +200,8 @@ function replay(upTo: number): { frames: Map<number, Frame>; bare: GalleryTraceE
   const bare: GalleryTraceEvent[] = [];
   const stretched = new Set<number>();
   if (!run) return { frames, bare, stretched };
-  const end = upTo >= run.steps.length ? run.events.length : run.steps[upTo - 1] ?? 0;
+  // Through step `upTo`: its decision and what it did, up to the next decision.
+  const end = upTo >= run.steps.length ? run.events.length : run.steps[upTo] ?? 0;
   let order = 0;
   for (let index = 0; index < end; index += 1) {
     const event = run.events[index]!;
@@ -237,6 +248,11 @@ function draw(): void {
   if (!run) return;
   const step = Number($<HTMLInputElement>('step').value);
   $('stepLabel').textContent = ` ${step} / ${run.steps.length}`;
+  if (step !== shownStep) {
+    shownStep = step;
+    showDecision(step);
+    follow(step);
+  }
   const dpr = devicePixelRatio;
   context.setTransform(dpr, 0, 0, dpr, 0, 0);
   context.fillStyle = '#e9e1d0';
@@ -353,6 +369,25 @@ function draw(): void {
     }
   }
 
+  // This step's decision: the stretch being filled and the best options.
+  const decision = currentDecision(step);
+  if (decision && step < run.steps.length) {
+    context.fillStyle = 'rgba(40, 220, 255, 0.9)';
+    context.fillRect(decision.stretch.x, decision.stretch.y - 4 * px, decision.stretch.width, 8 * px);
+    decision.options.slice(0, 6).forEach((option, rank) => {
+      const chosen = option.chosen === true;
+      const hot = highlighted === rank;
+      context.strokeStyle = chosen ? '#ffffff' : hot ? '#28dcff' : 'rgba(40, 220, 255, 0.7)';
+      context.lineWidth = (chosen || hot ? 4 : 2) * px;
+      context.setLineDash(chosen ? [] : [8 * px, 5 * px]);
+      context.strokeRect(option.x + gap / 2, option.y + gap / 2, option.width - gap, option.height - gap);
+      context.setLineDash([]);
+      context.fillStyle = chosen ? '#ffffff' : '#28dcff';
+      context.font = `bold ${14 * px}px system-ui`;
+      context.fillText(`#${rank + 1}`, option.x + gap / 2 + 4 * px, option.y + gap / 2 + 16 * px);
+    });
+  }
+
   if ($<HTMLInputElement>('showSeams').checked && step >= run.steps.length) {
     const limit = Number($<HTMLInputElement>('seamLimit').value);
     for (const seam of run.seams) {
@@ -375,6 +410,84 @@ function draw(): void {
       const [lx, ly] = seam.axis === 'vertical' ? [seam.at + 4 * px, (seam.from + seam.to) / 2] : [(seam.from + seam.to) / 2, seam.at - 4 * px];
       context.fillText(label, lx, ly);
     }
+  }
+}
+
+/** Zoom in on the step under way, about eight columns of wall around it. */
+function follow(step: number): void {
+  const decision = currentDecision(step);
+  if (!run || !decision || !$<HTMLInputElement>('follow').checked || step >= run.steps.length) return;
+  const width = stage.clientWidth;
+  const height = stage.clientHeight;
+  view.scale = Math.min(width, height) / (run.columnWidth * 8);
+  view.x = width / 2 - (decision.stretch.x + decision.stretch.width / 2) * view.scale;
+  view.y = height / 2 - decision.stretch.y * view.scale;
+}
+
+function currentDecision(step: number): Extract<GalleryTraceEvent, { type: 'decision' }> | null {
+  if (!run || step < 1) return null;
+  const event = run.events[run.steps[step - 1]!];
+  return event?.type === 'decision' ? event : null;
+}
+
+/** The mat around a photo in a frame of `option`'s size, each side as a share of the photo's shorter side. */
+function mats(option: DecisionOption, photo: PhotoQueryRecord, gap: number): string {
+  const tile = { x: 0, y: 0, width: option.width - gap, height: option.height - gap };
+  const { photo: rect, moulding } = galleryFrameGeometry(tile, photo, galleryMouldingRatio('walnut'), 'frame');
+  const short = Math.min(rect.width, rect.height);
+  const side = (value: number) => `${Math.round((100 * value) / short)}%`;
+  const sides = [rect.x - moulding, tile.width - rect.x - rect.width - moulding, rect.y - moulding, tile.height - rect.y - rect.height - moulding];
+  return `mat L ${side(sides[0]!)} R ${side(sides[1]!)} T ${side(sides[2]!)} B ${side(sides[3]!)}`;
+}
+
+function showDecision(step: number): void {
+  const panel = $('decision');
+  const decision = currentDecision(step);
+  if (!run || !decision) {
+    panel.textContent = step >= (run?.steps.length ?? 0) ? 'The finished wall. Step back to see each decision.' : 'Step through the wall to see each decision.';
+    return;
+  }
+  const byId = new Map(run.photos.map((photo) => [photo.id, photo]));
+  const cols = (px: number) => (px / run!.columnWidth).toFixed(2);
+  const library = $<HTMLSelectElement>('source').value === 'library';
+  const rows = decision.options
+    .map((option, rank) => {
+      const photo = byId.get(option.photoId);
+      const aspect = photo ? (photo.width / photo.height).toFixed(2) : '?';
+      const picture = library && photo ? `<img src="${mediaResourcePath(photo.id, 'thumb')}" alt="">` : '';
+      const parts = Object.entries(option.parts)
+        .filter(([, value]) => Math.abs(value) > 0.005)
+        .map(([name, value]) => `${name} ${value > 0 ? '+' : ''}${value.toFixed(1)}`)
+        .join(' · ');
+      return (
+        `<tr class="option${option.chosen ? ' chosen' : ''}" data-rank="${rank}">` +
+        `<td>#${rank + 1}</td><td>${picture} ${photo?.starred ? '★' : ''}${aspect}</td>` +
+        `<td>${cols(option.width)}×${cols(option.height)}</td><td>${cols(option.natural)}</td>` +
+        `<td>${option.tried}</td><td>${option.score.toFixed(1)}</td></tr>` +
+        `<tr class="parts"><td></td><td colspan="5">${option.from} line, ${option.offset} down · ${option.mode} pass · ${photo ? mats(option, photo, run!.layout.gap) : ''}<br>${parts || 'no penalties'}</td></tr>`
+      );
+    })
+    .join('');
+  const rejected = Object.entries(decision.rejected)
+    .sort((a, b) => b[1] - a[1])
+    .map(([reason, count]) => `${reason}: ${count}`)
+    .join('<br>');
+  panel.innerHTML =
+    `<div class="outcome">${decision.outcome}</div>` +
+    `<div style="color: var(--muted)">${decision.sweep} sweep · stretch ${cols(decision.stretch.width)} cols wide · ${decision.optionCount} options scored</div>` +
+    (rows
+      ? `<table><tr><th></th><th>photo (aspect)</th><th>frame (cols)</th><th>own h</th><th>height</th><th>score</th></tr>${rows}</table>`
+      : '') +
+    (rejected ? `<div class="rejected">Thrown out before scoring:<br>${rejected}</div>` : '');
+  for (const row of Array.from(panel.querySelectorAll<HTMLTableRowElement>('tr.option'))) {
+    row.addEventListener('mouseenter', () => {
+      highlighted = Number(row.dataset['rank']);
+      draw();
+    });
+    row.addEventListener('mouseleave', () => {
+      highlighted = null;
+      draw();
+    });
   }
 }
 
@@ -476,13 +589,16 @@ function pick(event: PointerEvent): void {
   const rect = stage.getBoundingClientRect();
   const wx = (event.clientX - rect.left - view.x) / view.scale;
   const wy = (event.clientY - rect.top - view.y) / view.scale;
-  const { frames } = replay(Number($<HTMLInputElement>('step').value));
+  const { frames } = replay(run.steps.length);
   const hit = [...frames.values()].find((f) => wx >= f.x && wx <= f.x + f.width && wy >= f.y && wy <= f.y + f.height);
   selected = hit?.id ?? null;
   const photo = hit ? run.photos.find((p) => p.id === hit.photoId) : null;
+  // Jump to the step that hung it, to see why.
+  const step = hit ? run.stepOf.get(hit.id) : undefined;
+  if (step !== undefined) $<HTMLInputElement>('step').value = String(step);
   $('detail').textContent = hit
     ? [`#${hit.order} ${photo?.filename ?? hit.photoId}${hit.starred ? ' ★' : ''}${hit.large ? ' (large)' : ''}`, ...hit.history].join('\n')
-    : 'Click a frame.';
+    : 'Click a frame to jump to the step that hung it.';
   draw();
 }
 
@@ -519,6 +635,11 @@ $('fwd').addEventListener('click', () => {
   draw();
 });
 $('step').addEventListener('input', draw);
+$('follow').addEventListener('change', () => {
+  if ($<HTMLInputElement>('follow').checked) follow(Number($<HTMLInputElement>('step').value));
+  else fit();
+  draw();
+});
 $('run').addEventListener('click', () => void layOut());
 $('source').addEventListener('change', () => {
   const library = $<HTMLSelectElement>('source').value === 'library';
@@ -551,3 +672,8 @@ await loadFolders();
 const wanted = new URLSearchParams(location.search).get('folders')?.split('|') ?? [];
 for (const option of Array.from($<HTMLSelectElement>('folders').options)) option.selected = wanted.includes(option.value);
 await layOut();
+const wantedStep = new URLSearchParams(location.search).get('step');
+if (wantedStep !== null) {
+  $<HTMLInputElement>('step').value = wantedStep;
+  draw();
+}

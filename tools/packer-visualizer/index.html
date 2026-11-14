@@ -18,7 +18,7 @@
       }
       * { box-sizing: border-box; }
       html, body { margin: 0; height: 100%; background: var(--bg); color: var(--fg); font: 13px/1.4 system-ui, sans-serif; }
-      #app { display: grid; grid-template-columns: 260px 1fr 300px; height: 100vh; }
+      #app { display: grid; grid-template-columns: 260px 1fr 420px; height: 100vh; }
       aside { background: var(--panel); border-right: 1px solid var(--rule); padding: 12px; overflow-y: auto; }
       aside.right { border-right: 0; border-left: 1px solid var(--rule); }
       h1 { font-size: 14px; margin: 0 0 10px; color: var(--accent); letter-spacing: 0.02em; }
@@ -43,6 +43,16 @@
       .legend i { width: 12px; height: 12px; border-radius: 2px; display: inline-block; }
       #detail { white-space: pre-wrap; font-family: ui-monospace, monospace; font-size: 12px; color: var(--muted); }
       #status { color: var(--muted); margin-top: 8px; }
+      #decision .outcome { color: var(--fg); margin-bottom: 6px; }
+      #decision table { font-size: 12px; }
+      #decision th { text-align: left; color: var(--muted); font-weight: 500; padding: 2px 4px 2px 0; }
+      #decision td { padding: 2px 4px 2px 0; text-align: left; }
+      #decision tr.option { cursor: pointer; }
+      #decision tr.option:hover td { background: #2a2e36; }
+      #decision tr.chosen td { color: var(--accent); font-weight: 600; }
+      #decision tr.parts td { color: var(--muted); padding-left: 14px; font-size: 11px; }
+      #decision .rejected { color: var(--muted); font-size: 12px; margin-top: 6px; }
+      #decision img { width: 28px; height: 28px; object-fit: contain; vertical-align: middle; background: #111; }
       @media (max-width: 900px) { #app { grid-template-columns: 1fr; grid-template-rows: auto 60vh auto; } aside { border: 0; } }
     </style>
   </head>
@@ -88,6 +98,7 @@
         <label class="check"><input id="showImages" type="checkbox" /> Photos (library only)</label>
         <h2>Steps</h2>
         <input id="step" type="range" min="0" max="0" value="0" />
+        <label class="check"><input id="follow" type="checkbox" checked /> Follow the current step</label>
         <div class="row"><button class="ghost" id="play">Play</button><button class="ghost" id="back">◀</button><button class="ghost" id="fwd">▶</button><span id="stepLabel"></span></div>
         <div id="status"></div>
       </aside>
@@ -97,8 +108,10 @@
         <table id="metrics"></table>
         <h2>Legend</h2>
         <div class="legend" id="legend"></div>
+        <h2>This step</h2>
+        <div id="decision">Step through the wall to see each decision.</div>
         <h2>Selected frame</h2>
-        <div id="detail">Click a frame.</div>
+        <div id="detail">Click a frame to jump to the step that hung it.</div>
       </aside>
     </div>
     <script type="module" src="./main.ts"></script>
