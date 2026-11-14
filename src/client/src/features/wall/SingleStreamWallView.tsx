@@ -27,6 +27,7 @@ import {
 import { useCameraGlide } from "./useCameraGlide.js";
 import type { WallFocusNavigator } from "./focusNavigation.js";
 import { PixiWallSurface } from "./PixiWallSurface.js";
+import { WallSunlight } from "./WallSunlight.js";
 import { WallZoomControls } from "./WallZoomControls.js";
 import { useTouchPinchZoom } from "./useTouchPinchZoom.js";
 import {
@@ -771,11 +772,13 @@ export function SingleStreamWallView(
 			onPointerCancel={endDrag}
 		>
 			{spacing !== "none" && (
-				<div className="wall-sunlight" aria-hidden="true" data-testid="wall-sunlight">
-					<div className="wall-sunlight__window">
-						<div className="wall-sunlight__panes" />
-					</div>
-				</div>
+				<WallSunlight
+					cameraX={sceneModel.wrappedCameraX}
+					cameraY={sceneModel.wrappedCameraY}
+					worldWidth={worldWidth}
+					worldHeight={sceneModel.packed.contentHeight}
+					zoom={zoom}
+				/>
 			)}
 			<PixiWallSurface
 				tiles={sceneModel.pixiTiles.map((tile) => ({

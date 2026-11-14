@@ -33,6 +33,7 @@ import {
 import { WallHoverPopLayer } from "./WallHoverPop.js";
 import { useHoverCursorPan } from "./useHoverCursorPan.js";
 import { PixiWallSurface } from "./PixiWallSurface.js";
+import { WallSunlight } from "./WallSunlight.js";
 import { wallTileZOrder } from "./pixiScene.js";
 import { WallZoomControls } from "./WallZoomControls.js";
 import { useTouchPinchZoom } from "./useTouchPinchZoom.js";
@@ -1149,11 +1150,13 @@ export function WallCanvas(props: WallCanvasProps): JSX.Element {
 			onPointerCancel={endDrag}
 		>
 			{spacing !== "none" && (
-				<div className="wall-sunlight" aria-hidden="true" data-testid="wall-sunlight">
-					<div className="wall-sunlight__window">
-						<div className="wall-sunlight__panes" />
-					</div>
-				</div>
+				<WallSunlight
+					cameraX={wrappedCameraX}
+					cameraY={wrappedCameraY}
+					worldWidth={worldWidth}
+					worldHeight={packed.contentHeight}
+					zoom={zoom}
+				/>
 			)}
 			<PixiWallSurface
 				tiles={pixiTiles}

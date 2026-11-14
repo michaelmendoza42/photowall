@@ -1548,12 +1548,14 @@ button.album-tree__disclosure:focus-visible {
 
 /* Sunlight over the hung wall, frames and photos alike: a warm wash that
    cools away from the window, the window's slanted patch of light, and
-   the room falling off into shade. Fixed to the screen, like light in a
-   room you walk along. */
+   the room falling off into shade. The wash and shade stay with the
+   screen, like the light of the room you stand in; the window's rays are
+   on the wall and move with it (see WallSunlight). */
 .wall-sunlight {
 	position: absolute;
 	inset: 0;
 	z-index: 1;
+	overflow: hidden;
 	pointer-events: none;
 	background: linear-gradient(
 		112deg,
@@ -1565,48 +1567,53 @@ button.album-tree__disclosure:focus-visible {
 }
 
 /* The window's light through a sheer curtain: the curtain's soft folds
-   (a still mask) with the light swaying slowly underneath, breathing and
-   twinkling. Only opacity and transform animate, so it costs little. */
+   (a mask) with the light swaying slowly underneath, breathing and
+   twinkling. Only opacity and transform animate, so it costs little.
+   The layer is skewed into rays that run the wall's full height; the folds
+   and panes repeat per wall tile, offset from the camera (--sun-tile-x), so
+   the rays pan and zoom with the photos and scrolling up or down slides
+   along them. It overhangs the screen so the skew never shows an edge. */
 .wall-sunlight__window {
 	position: absolute;
-	inset: 0;
+	inset: 0 -150%;
 	overflow: hidden;
+	transform: skewX(var(--sun-skew, -26deg));
 	mix-blend-mode: screen;
 	opacity: 0.42;
-	-webkit-mask-image: repeating-linear-gradient(
-		97deg,
+	--sun-folds: linear-gradient(
+		90deg,
 		rgba(0, 0, 0, 1) 0%,
-		rgba(0, 0, 0, 0.55) 3.5%,
-		rgba(0, 0, 0, 0.95) 6%,
-		rgba(0, 0, 0, 0.4) 9.5%,
-		rgba(0, 0, 0, 1) 13%
+		rgba(0, 0, 0, 0.55) 27%,
+		rgba(0, 0, 0, 0.95) 46%,
+		rgba(0, 0, 0, 0.4) 73%,
+		rgba(0, 0, 0, 1) 100%
 	);
-	mask-image: repeating-linear-gradient(
-		97deg,
-		rgba(0, 0, 0, 1) 0%,
-		rgba(0, 0, 0, 0.55) 3.5%,
-		rgba(0, 0, 0, 0.95) 6%,
-		rgba(0, 0, 0, 0.4) 9.5%,
-		rgba(0, 0, 0, 1) 13%
-	);
+	-webkit-mask-image: var(--sun-folds);
+	mask-image: var(--sun-folds);
+	-webkit-mask-size: calc(var(--sun-tile-w, 1200px) / 8) 100%;
+	mask-size: calc(var(--sun-tile-w, 1200px) / 8) 100%;
+	-webkit-mask-position: var(--sun-tile-x, 0) 0;
+	mask-position: var(--sun-tile-x, 0) 0;
+	-webkit-mask-repeat: repeat-x;
+	mask-repeat: repeat-x;
 	animation: sun-breathe 11s ease-in-out infinite alternate;
 }
 
 .wall-sunlight__panes {
 	position: absolute;
 	inset: 0 -4%;
-	background: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100' preserveAspectRatio='none'><filter id='b' x='-20%' y='-20%' width='140%' height='140%'><feGaussianBlur stdDeviation='0.6'/></filter><g filter='url(%23b)' fill='%23fff1d2' transform='translate(34 -4) skewX(-26)'><rect x='0' y='0' width='16' height='33'/><rect x='17.4' y='0' width='16' height='33'/><rect x='0' y='34.4' width='16' height='33'/><rect x='17.4' y='34.4' width='16' height='33'/><rect x='0' y='68.8' width='16' height='33'/><rect x='17.4' y='68.8' width='16' height='33'/></g></svg>")
-		center / 100% 100% no-repeat;
+	background: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 120 10' preserveAspectRatio='none'><filter id='b' x='-20%' y='0' width='140%' height='100%'><feGaussianBlur stdDeviation='0.6 0'/></filter><g filter='url(%23b)' fill='%23fff1d2'><rect x='40' y='-1' width='16' height='12'/><rect x='57.4' y='-1' width='16' height='12'/></g></svg>")
+		var(--sun-tile-x, 0) 0 / var(--sun-tile-w, 1200px) 100% repeat-x;
 	will-change: transform;
 	animation: curtain-sway 23s ease-in-out infinite alternate;
 }
 
 @keyframes curtain-sway {
 	from {
-		transform: translateX(-1.5%) skewX(-0.6deg);
+		transform: translateX(-0.45%) skewX(-0.6deg);
 	}
 	to {
-		transform: translateX(1.8%) skewX(0.7deg);
+		transform: translateX(0.55%) skewX(0.7deg);
 	}
 }
 
