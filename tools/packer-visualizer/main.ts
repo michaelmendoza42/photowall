@@ -63,6 +63,7 @@ interface Run {
   /** The step that hung each frame, by frame id. */
   stepOf: Map<number, number>;
   seams: Seam[];
+  holes: ReturnType<typeof measureWall>['holeBoxes'];
   columnWidth: number;
   ms: number;
 }
@@ -164,6 +165,7 @@ async function layOut(): Promise<void> {
     featuredBox: box,
     featuredPhotoIds,
     spacing,
+    framedPacker: $<HTMLSelectElement>('packer').value as 'gallery' | 'spiral',
     trace: (event) => events.push(event),
   });
   const ms = performance.now() - started;
@@ -182,7 +184,7 @@ async function layOut(): Promise<void> {
     if (event.type === 'decision') steps.push(index);
     if (event.type === 'hang') stepOf.set(event.id, steps.length);
   });
-  run = { photos, layout, events, steps, stepOf, seams: metrics.seams, columnWidth, ms };
+  run = { photos, layout, events, steps, stepOf, seams: metrics.seams, holes: metrics.holeBoxes, columnWidth, ms };
   highlighted = null;
   $('time').textContent = `${ms.toFixed(0)} ms`;
   $('status').textContent = `${photos.length} photos, ${tiles.length} tiles${spacing === 'framed' ? '' : ' (steps and colours: frames only)'}`;
@@ -351,6 +353,12 @@ function draw(): void {
   if ($<HTMLInputElement>('showBare').checked) {
     context.fillStyle = 'rgba(255, 60, 160, 0.35)';
     for (const event of bare) if (event.type === 'bare') context.fillRect(event.x, event.y, event.width, event.height);
+    // Bare patches in the finished wall, outlined.
+    context.strokeStyle = '#ff2d95';
+    context.lineWidth = 3 * px;
+    context.setLineDash([8 * px, 5 * px]);
+    for (const hole of run.holes) context.strokeRect(hole.x, hole.y, hole.width, hole.height);
+    context.setLineDash([]);
   }
 
   if ($<HTMLInputElement>('showEdge').checked) {
@@ -519,6 +527,8 @@ function showMetrics(metrics: ReturnType<typeof measureWall>): void {
     ['Longest vertical seam', `${num(metrics.longestVertical, 1)} cols`, flag(metrics.longestVertical > 2 * limit, metrics.longestVertical > limit)],
     ['Longest horizontal seam', `${num(metrics.longestHorizontal, 1)} cols`, flag(metrics.longestHorizontal > 2 * limit, metrics.longestHorizontal > limit)],
     [`Seams over ${limit} cols / 100 photos`, num(metrics.seamsOverLimit, 1)],
+    ['Biggest bare patch', `${num(metrics.largestHole)} sq cols`, flag(metrics.largestHole > 0.5, metrics.largestHole > 0.2)],
+    ['Bare patches / 100 photos', num(metrics.holes, 1), flag(metrics.holes > 2, metrics.holes > 0.5)],
     ['Favorites: median nearness', pct(metrics.favoriteMedianRank)],
     ['Favorites: furthest', pct(metrics.favoriteWorstRank), flag((metrics.favoriteWorstRank ?? 0) > 0.5)],
     ['Favorites: size vs others', num(metrics.favoriteAreaRatio), flag((metrics.favoriteAreaRatio ?? 2) < 1)],
@@ -659,7 +669,7 @@ window.addEventListener('resize', () => {
 // by scripts): ?source=library&folders=a|b&screen=390x844&spacing=framed
 function applyQuery(): void {
   const query = new URLSearchParams(location.search);
-  for (const id of ['source', 'screen', 'spacing', 'count', 'favEvery', 'seed', 'seamLimit']) {
+  for (const id of ['source', 'screen', 'spacing', 'packer', 'count', 'favEvery', 'seed', 'seamLimit']) {
     const value = query.get(id);
     if (value !== null) ($(id) as HTMLInputElement).value = value;
   }

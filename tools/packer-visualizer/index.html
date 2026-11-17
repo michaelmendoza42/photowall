@@ -86,13 +86,16 @@
         <label>Spacing
           <select id="spacing"><option value="framed">Frames</option><option value="spaced">Spacing</option><option value="none">No spacing</option></select>
         </label>
+        <label>Framed packer
+          <select id="packer"><option value="spiral">Spiral from the middle</option><option value="gallery">Two sweeps (old)</option></select>
+        </label>
         <div class="row" style="margin-top: 8px"><button id="run">Lay out</button><span id="time" style="color: var(--muted)"></span></div>
         <h2>Show</h2>
         <label>Seams longer than <input id="seamLimit" type="number" value="2.5" step="0.5" min="0" /></label>
         <label class="check"><input id="showSeams" type="checkbox" checked /> Seams</label>
         <label class="check"><input id="showVia" type="checkbox" checked /> Colour by how each frame was chosen</label>
         <label class="check"><input id="showMats" type="checkbox" checked /> Photo inside frame (mat)</label>
-        <label class="check"><input id="showBare" type="checkbox" checked /> Bare wall and stretches</label>
+        <label class="check"><input id="showBare" type="checkbox" checked /> Bare wall (outlined) and stretches</label>
         <label class="check"><input id="showEdge" type="checkbox" checked /> Edge where the two sweeps meet</label>
         <label class="check"><input id="showOrder" type="checkbox" /> Hanging order numbers</label>
         <label class="check"><input id="showImages" type="checkbox" /> Photos (library only)</label>

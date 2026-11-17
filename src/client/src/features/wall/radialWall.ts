@@ -147,6 +147,9 @@ const HERO_CLOSE_MAX_WIDTH_RATIO = 1.5;
 const HERO_SIDE_SCALE_MIN = 0.8;
 const HERO_SIDE_SCALE_MAX = 1.25;
 
+/** No photo hangs more than this many times on a wall (once, and one repeat). */
+const MAX_PHOTO_USES = 2;
+
 const EMPTY_LAYOUT: RadialWallLayout = {
   rows: [],
   contentHeight: 0,
@@ -765,7 +768,9 @@ function packShapes(
       const gap = goal - tops[lane]!;
       if (gap <= ALIGN_EPSILON_PX) continue;
       const column = columns[lane]!;
-      const smallest = column.width * DISPLAY_HEIGHT_MIN_WIDTH_RATIO;
+      // The smallest tile, though never past the cap (the featured photo
+      // stays the largest).
+      const smallest = Math.min(column.width * DISPLAY_HEIGHT_MIN_WIDTH_RATIO, maxTileHeight(column.width));
       if (gap > closableGap(lane)) {
         waiting = true;
         continue;
@@ -856,8 +861,8 @@ function packShapes(
     if (choice.bottom > height - minTile) {
       const top = tops[choice.lane]!;
       const gap = height - top;
-      // Too tall for one tile within the cap: close it with two.
-      const step = gap > maxTileHeight(column.width) ? gap / 2 : gap;
+      // Too tall for one tile within the cap: close it with as many as it takes.
+      const step = gap / Math.max(1, Math.ceil(gap / maxTileHeight(column.width)));
       const source = sourceAt(choice.lane, column.x + column.width / 2, top + step / 2, true);
       place(choice.lane, source, take(source.group, true, column.width, step), top + step);
       continue;
@@ -1006,9 +1011,12 @@ export function placeCenterOut(
   const duplicate = new Array<boolean>(slots.length).fill(false);
   const groupCenters = new Map<string, { x: number; y: number }>();
   const heroSlots = new Map<number, number>();
+  // How many times each photo hangs.
+  const used = new Map<PhotoQueryRecord, number>();
   slots.forEach((slot, index) => {
     if (!slot.hero) return;
     photos[index] = slot.hero;
+    used.set(slot.hero, (used.get(slot.hero) ?? 0) + 1);
     heroSlots.set(slot.group, index);
   });
   groups.forEach((group, groupIndex) => {
@@ -1037,13 +1045,24 @@ export function placeCenterOut(
       originals.forEach((slotIndex, position) => {
         const slot = slots[slotIndex]!;
         photos[slotIndex] = own[position]!;
+        used.set(own[position]!, (used.get(own[position]!) ?? 0) + 1);
         sumX += slot.x + slot.width / 2;
         sumY += slot.y + slot.height / 2;
         count += 1;
       });
-      const pool = own.length > 0 ? own : rest.length > 0 ? rest : group.photos;
+    }
+    // Then repeats (every original counted first): favorites first, of the
+    // slot's shape where there are any, and no photo more than twice; only
+    // when every photo has hung twice, a third time.
+    const fallback = starredFirst(rest.length > 0 ? rest : group.photos);
+    for (let bucket = 0; bucket < bucketCount; bucket += 1) {
+      const own = byBucket[bucket]!;
+      const pool = own.length > 0 ? own : fallback;
       repeatSlots[groupIndex]![bucket]!.forEach((slotIndex, position) => {
-        photos[slotIndex] = pool[position % pool.length]!;
+        const fresh = (photo: PhotoQueryRecord) => (used.get(photo) ?? 0) < MAX_PHOTO_USES;
+        const photo = pool.find(fresh) ?? fallback.find(fresh) ?? pool[position % pool.length]!;
+        used.set(photo, (used.get(photo) ?? 0) + 1);
+        photos[slotIndex] = photo;
         duplicate[slotIndex] = true;
       });
     }

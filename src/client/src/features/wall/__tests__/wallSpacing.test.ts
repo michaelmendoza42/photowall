@@ -157,12 +157,12 @@ describe('wall spacing', () => {
   it('keeps every framed photo from getting small', () => {
     const framed = layoutFor('framed');
     const mean = (3600 * 0.75) / 5;
-    const smallest = Math.min(
-      ...tilesOf(framed)
-        .filter((t) => !framed.featuredPhotoIds.has(t.photoId))
-        .map((t) => ((t.width + framed.gap) * (t.height + framed.gap)) / (mean * mean)),
-    );
-    expect(smallest).toBeGreaterThan(0.25);
+    const size = (t: PackedTile) => ((t.width + framed.gap) * (t.height + framed.gap)) / (mean * mean);
+    const others = tilesOf(framed).filter((t) => !framed.featuredPhotoIds.has(t.photoId));
+    expect(Math.min(...others.filter((t) => !t.duplicate).map(size))).toBeGreaterThan(0.25);
+    // A repeat filling a hole nothing else fits may be as small as half a
+    // column each way (Michael, 2026-11-15: "keep fillers").
+    expect(Math.min(...others.map(size))).toBeGreaterThanOrEqual(0.25 - 0.001);
   });
 
   it('fills 90% of the screen with the featured frame on a framed wall', () => {
@@ -182,7 +182,7 @@ describe('wall spacing', () => {
     }
   });
 
-  it('never hangs another photo even half the size of the featured one', () => {
+  it('never hangs another photo even a third the size of the featured one', () => {
     const photos = Array.from({ length: 300 }, (_, index) => photo(index, 9)).map((p, index) =>
       index === 1 ? { ...p, featured: true } : p,
     );

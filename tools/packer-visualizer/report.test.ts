@@ -75,7 +75,10 @@ it('reports how well the framed wall is hung', async () => {
   const spacing = (process.env['SPACING'] ?? 'framed') as 'framed' | 'spaced' | 'none';
   const rows: string[] = [];
   const scores: number[] = [];
+  // SETS=gem-lake,synthetic-300 limits the run to those walls.
+  const only = process.env['SETS']?.split(',');
   for (const [name, photos] of Object.entries(sets)) {
+    if (only && !only.includes(name)) continue;
     for (const [vw, vh] of SCREENS) {
       const referenceWidth = Math.max(WORLD_WIDTH_MIN, Math.ceil(computeWorldWidth(vw) / 50) * 50);
       const columnWidth = (referenceWidth * 0.75) / 5;
@@ -87,6 +90,7 @@ it('reports how well the framed wall is hung', async () => {
         featuredBox: { width: Math.floor((vw * 0.9) / 25) * 25, height: Math.floor((vh * 0.9) / 25) * 25 },
         featuredPhotoIds,
         spacing,
+        framedPacker: process.env['PACKER'] === 'gallery' ? 'gallery' : 'spiral',
       });
       const ms = performance.now() - started;
       const m = measureWall(
@@ -102,14 +106,18 @@ it('reports how well the framed wall is hung', async () => {
         Math.max(0, (m.favoriteWorstRank ?? 0) - 0.5) * 10 +
         Math.max(0, 1.2 - (m.favoriteAreaRatio ?? 1.2)) * 5 +
         Math.max(0, m.shapeMismatch - 0.15) * 20 +
-        (10 * m.repeats) / Math.max(1, m.tiles);
+        (10 * m.repeats) / Math.max(1, m.tiles) +
+        // Bare wall reads worse than a seam: a big patch costs more than the
+        // longest seam does, and every patch counts.
+        m.largestHole * 8 +
+        m.holes;
       scores.push(score);
       const f = (v: number | null, d = 1) => (v === null ? '  —' : v.toFixed(d).padStart(5));
       rows.push(
-        `${`${name}@${vw}`.padEnd(26)} score ${f(score)} | vert ${f(m.longestVertical)} horiz ${f(m.longestHorizontal)} over2.5/100 ${f(m.seamsOverLimit)} | fav near ${f(m.favoriteMedianRank, 2)} far ${f(m.favoriteWorstRank, 2)} size ${f(m.favoriteAreaRatio, 2)} | mismatch ${f(m.shapeMismatch, 2)} repeats ${String(m.repeats).padStart(3)} | ${ms.toFixed(0).padStart(5)} ms`,
+        `${`${name}@${vw}`.padEnd(26)} score ${f(score)} | vert ${f(m.longestVertical)} horiz ${f(m.longestHorizontal)} over2.5/100 ${f(m.seamsOverLimit)} | fav near ${f(m.favoriteMedianRank, 2)} far ${f(m.favoriteWorstRank, 2)} size ${f(m.favoriteAreaRatio, 2)} | mismatch ${f(m.shapeMismatch, 2)} repeats ${String(m.repeats).padStart(3)} | hole ${f(m.largestHole, 2)} holes/100 ${f(m.holes)} | ${ms.toFixed(0).padStart(5)} ms`,
       );
     }
   }
   const mean = scores.reduce((a, b) => a + b, 0) / scores.length;
-  console.log(`PACKER REPORT (${spacing})\n${rows.join('\n')}\nMEAN SCORE ${mean.toFixed(2)}  (worst ${Math.max(...scores).toFixed(2)})`);
+  console.log(`PACKER REPORT (${spacing}, ${process.env['PACKER'] ?? 'spiral'})\n${rows.join('\n')}\nMEAN SCORE ${mean.toFixed(2)}  (worst ${Math.max(...scores).toFixed(2)})`);
 }, 600_000);

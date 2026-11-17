@@ -12,6 +12,7 @@ import { FEATURED_VIEWPORT_SHARE, featuredTileSize } from './featuredGeometry.js
 import { resolvePhotoFrame } from './featuredFrames.js';
 import { insetByGap, WALL_GAP_RATIO } from './wallSpacing.js';
 import { buildGalleryWallLayout, type GalleryTraceEvent } from './galleryWall.js';
+import { buildSpiralWallLayout } from './spiralWall.js';
 import {
   buildRadialWallLayout,
   groupPhotosByDirectory,
@@ -94,6 +95,8 @@ export function buildWallLayout(input: {
   spacing: WallSpacing;
   /** Watches the framed wall's packer step by step (the packer visualizer). */
   trace?: (event: GalleryTraceEvent) => void;
+  /** Which framed-wall packer to use: the spiral, or the older two-sweep one (for comparing them). */
+  framedPacker?: 'gallery' | 'spiral';
 }): WallLayout {
   const { photos, groupedFoundation = null, featuredPhotoIds, featuredBox, spacing } = input;
   const boxWidth = featuredBox?.width ?? 0;
@@ -125,7 +128,7 @@ export function buildWallLayout(input: {
     spacing === 'framed' ? { width: boxWidth + gap, height: boxHeight + gap } : { width: boxWidth, height: boxHeight };
   const maxTileHeight = montageTileCap(featured, heroBox, gap);
   const layout = spacing === 'framed'
-    ? buildGalleryWallLayout({
+    ? (input.framedPacker === 'gallery' ? buildGalleryWallLayout : buildSpiralWallLayout)({
         groups: featured,
         large: largeFramedPhotos(featured),
         columnWidth: radialMeanColumnWidth(options),
@@ -138,7 +141,9 @@ export function buildWallLayout(input: {
     : buildRadialWallLayout({
         ...options,
         groups: featured,
-        ...(maxTileHeight ? { maxTileHeight } : {}),
+        // The column packer stretches tiles a little to close its columns:
+        // it aims a few percent under the cap so that stays within it.
+        ...(maxTileHeight ? { maxTileHeight: (width: number) => maxTileHeight(width) * COLUMN_CAP_MARGIN } : {}),
         raggedEdge: spacing === 'none',
         ...(boxWidth > 0 && boxHeight > 0 ? { featuredBox: heroBox } : {}),
       });
@@ -168,9 +173,12 @@ const FRAMED_WIDE_ASPECT = 1.9;
 /**
  * The largest any other photo may hang, as a share of the smallest
  * featured photo's area on the wall (frames included): a featured photo
- * is always at least twice the size of everything around it.
+ * is always at least three times the size of everything around it.
  */
-export const MONTAGE_MAX_AREA_SHARE = 0.5;
+export const MONTAGE_MAX_AREA_SHARE = 1 / 3;
+
+/** How far under the cap the column packer (no spacing, spacing) aims, leaving room for its stretching. */
+const COLUMN_CAP_MARGIN = 0.97;
 
 /**
  * The tallest a cell `width` wide may be so its tile (drawn a gap smaller)

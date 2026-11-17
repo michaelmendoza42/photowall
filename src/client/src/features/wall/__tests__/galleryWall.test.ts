@@ -79,7 +79,9 @@ describe('framed gallery wall', () => {
     const originals = tiles.filter((tile) => !tile.duplicate).map((tile) => tile.photoId);
     expect(new Set(originals).size).toBe(photos.length);
     expect(originals.length).toBe(photos.length);
-    expect(tiles.length - originals.length).toBeLessThan(photos.length * 0.08);
+    // Repeats are fine: the wall loops endlessly both ways (Michael,
+    // 2026-11-16: "i don't think repeats are a big deal?").
+    expect(tiles.length - originals.length).toBeLessThan(photos.length * 0.15);
   });
 
   it('hangs the featured photo at the middle of the wall, where it opens', () => {
@@ -125,6 +127,52 @@ describe('framed gallery wall', () => {
       ];
       // The gaps between the frames along a side are about a tenth of it.
       for (const side of sides) expect(side).toBeGreaterThan(0.7);
+    }
+  });
+
+  it('never hangs two frames closer than the gap between frames', () => {
+    for (const [count, seed] of [[300, 7919], [400, 104729], [250, 15485863]] as const) {
+      const photos = Array.from({ length: count }, (_, index) => photo(index, seed));
+      const wall = framedWall(photos);
+      const tiles = tilesOf(wall);
+      let closest = Number.POSITIVE_INFINITY;
+      for (let i = 0; i < tiles.length; i += 1) {
+        const a = tiles[i]!;
+        for (let j = i + 1; j < tiles.length; j += 1) {
+          const b = tiles[j]!;
+          // How far apart across, and down (negative: they overlap that way).
+          const dx = Math.max(b.x - (a.x + a.width), a.x - (b.x + b.width));
+          const dy = Math.max(b.y - (a.y + a.height), a.y - (b.y + b.height));
+          // Side by side or one above the other: the gap between them.
+          if (dy < 0) closest = Math.min(closest, dx);
+          else if (dx < 0) closest = Math.min(closest, dy);
+        }
+      }
+      expect(closest).toBeGreaterThanOrEqual(wall.gap - 0.5);
+    }
+  });
+
+  it('hangs no photo more than twice, repeating favorites first', () => {
+    for (const spacing of ['framed', 'spaced', 'none'] as const) {
+      const photos = Array.from({ length: 300 }, (_, index) => photo(index, 7919));
+      const layout = buildWallLayout({
+        photos,
+        referenceWidth: REFERENCE_WIDTH,
+        featuredBox: BOX,
+        featuredPhotoIds: new Set([photos[1]!.id]),
+        spacing,
+      });
+      const tiles = tilesOf(layout);
+      const uses = new Map<string, number>();
+      for (const tile of tiles) uses.set(tile.photoId, (uses.get(tile.photoId) ?? 0) + 1);
+      for (const p of photos) expect(uses.get(p.id) ?? 0).toBeGreaterThanOrEqual(1);
+      expect(Math.max(...uses.values())).toBeLessThanOrEqual(2);
+      const repeated = tiles.filter((tile) => tile.duplicate);
+      if (repeated.length === 0) continue;
+      const starred = new Set(photos.filter((p) => p.starred).map((p) => p.id));
+      // Favorites are a ninth of the photos; they lead the repeats.
+      const share = repeated.filter((tile) => starred.has(tile.photoId)).length / repeated.length;
+      expect(share).toBeGreaterThan(starred.size / photos.length);
     }
   });
 
