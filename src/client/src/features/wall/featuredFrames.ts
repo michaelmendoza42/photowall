@@ -628,17 +628,6 @@ function drawMoulding(
       }
       context.stroke();
     }
-    // A few knots and darker figure.
-    for (let knot = 0; knot < Math.round(length / 900) + 1; knot += 1) {
-      const t = random() * length;
-      const o = across(depth * (0.25 + random() * 0.5));
-      const radius = depth * (0.05 + random() * 0.08);
-      const knotGradient = context.createRadialGradient(along ? t : o, along ? o : t, 0, along ? t : o, along ? o : t, radius * 2.5);
-      knotGradient.addColorStop(0, 'rgba(40, 20, 8, 0.35)');
-      knotGradient.addColorStop(1, 'rgba(40, 20, 8, 0)');
-      context.fillStyle = knotGradient;
-      context.fillRect(0, 0, width, height);
-    }
   }
 
   if (style.brushed) {
