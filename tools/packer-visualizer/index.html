@@ -1,0 +1,122 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Packer visualizer</title>
+    <style>
+      :root {
+        --bg: #16181c;
+        --panel: #1f2228;
+        --rule: #31353d;
+        --fg: #e6e6e6;
+        --muted: #9aa0a8;
+        --accent: #d4b483;
+        --bad: #ff5a4f;
+        --warn: #ffb347;
+        color-scheme: dark;
+      }
+      * { box-sizing: border-box; }
+      html, body { margin: 0; height: 100%; background: var(--bg); color: var(--fg); font: 13px/1.4 system-ui, sans-serif; }
+      #app { display: grid; grid-template-columns: 260px 1fr 420px; height: 100vh; }
+      aside { background: var(--panel); border-right: 1px solid var(--rule); padding: 12px; overflow-y: auto; }
+      aside.right { border-right: 0; border-left: 1px solid var(--rule); }
+      h1 { font-size: 14px; margin: 0 0 10px; color: var(--accent); letter-spacing: 0.02em; }
+      h2 { font-size: 11px; text-transform: uppercase; letter-spacing: 0.08em; color: var(--muted); margin: 16px 0 6px; }
+      label { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 5px 0; }
+      label.check { justify-content: flex-start; }
+      input[type='number'], select { background: #111317; color: var(--fg); border: 1px solid var(--rule); border-radius: 4px; padding: 3px 5px; width: 110px; }
+      select[multiple] { width: 100%; height: 160px; }
+      button { background: var(--accent); color: #1a1a1a; border: 0; border-radius: 5px; padding: 6px 12px; font-weight: 600; cursor: pointer; }
+      button.ghost { background: transparent; color: var(--fg); border: 1px solid var(--rule); }
+      .row { display: flex; gap: 6px; align-items: center; }
+      #stage { position: relative; overflow: hidden; cursor: grab; }
+      #stage.dragging { cursor: grabbing; }
+      canvas { display: block; }
+      #step { width: 100%; }
+      table { width: 100%; border-collapse: collapse; }
+      td { padding: 2px 0; vertical-align: top; }
+      td:last-child { text-align: right; font-variant-numeric: tabular-nums; }
+      .bad { color: var(--bad); }
+      .warn { color: var(--warn); }
+      .legend span { display: inline-flex; align-items: center; gap: 4px; margin: 2px 8px 2px 0; }
+      .legend i { width: 12px; height: 12px; border-radius: 2px; display: inline-block; }
+      #detail { white-space: pre-wrap; font-family: ui-monospace, monospace; font-size: 12px; color: var(--muted); }
+      #status { color: var(--muted); margin-top: 8px; }
+      #decision .outcome { color: var(--fg); margin-bottom: 6px; }
+      #decision table { font-size: 12px; }
+      #decision th { text-align: left; color: var(--muted); font-weight: 500; padding: 2px 4px 2px 0; }
+      #decision td { padding: 2px 4px 2px 0; text-align: left; }
+      #decision tr.option { cursor: pointer; }
+      #decision tr.option:hover td { background: #2a2e36; }
+      #decision tr.chosen td { color: var(--accent); font-weight: 600; }
+      #decision tr.parts td { color: var(--muted); padding-left: 14px; font-size: 11px; }
+      #decision .rejected { color: var(--muted); font-size: 12px; margin-top: 6px; }
+      #decision img { width: 28px; height: 28px; object-fit: contain; vertical-align: middle; background: #111; }
+      @media (max-width: 900px) { #app { grid-template-columns: 1fr; grid-template-rows: auto 60vh auto; } aside { border: 0; } }
+    </style>
+  </head>
+  <body>
+    <div id="app">
+      <aside>
+        <h1>Packer visualizer</h1>
+        <h2>Photos</h2>
+        <label>Source
+          <select id="source"><option value="synthetic">Synthetic</option><option value="library">Library albums</option></select>
+        </label>
+        <div id="synthetic">
+          <label>Photos <input id="count" type="number" value="300" min="10" max="5000" /></label>
+          <label>Favorite every <input id="favEvery" type="number" value="9" min="0" /></label>
+          <label>Seed <input id="seed" type="number" value="7919" /></label>
+          <label class="check"><input id="synthFeatured" type="checkbox" checked /> A featured photo</label>
+        </div>
+        <div id="library" hidden>
+          <select id="folders" multiple></select>
+          <div class="row" style="margin-top: 4px"><span style="color: var(--muted)">Ctrl/⌘-click for several</span></div>
+        </div>
+        <h2>Wall</h2>
+        <label>Screen
+          <select id="screen">
+            <option value="1440x900">Laptop 1440×900</option>
+            <option value="1000x588">Small laptop 1000×588</option>
+            <option value="390x844">Phone 390×844</option>
+            <option value="2560x1400">Big screen 2560×1400</option>
+          </select>
+        </label>
+        <label>Spacing
+          <select id="spacing"><option value="framed">Frames</option><option value="spaced">Spacing</option><option value="none">No spacing</option></select>
+        </label>
+        <label>Framed packer
+          <select id="packer"><option value="spiral">Spiral from the middle</option><option value="gallery">Two sweeps (old)</option></select>
+        </label>
+        <div class="row" style="margin-top: 8px"><button id="run">Lay out</button><span id="time" style="color: var(--muted)"></span></div>
+        <h2>Show</h2>
+        <label>Seams longer than <input id="seamLimit" type="number" value="2.5" step="0.5" min="0" /></label>
+        <label class="check"><input id="showSeams" type="checkbox" checked /> Seams</label>
+        <label class="check"><input id="showVia" type="checkbox" checked /> Colour by how each frame was chosen</label>
+        <label class="check"><input id="showMats" type="checkbox" checked /> Photo inside frame (mat)</label>
+        <label class="check"><input id="showBare" type="checkbox" checked /> Bare wall (outlined) and stretches</label>
+        <label class="check"><input id="showEdge" type="checkbox" checked /> Edge where the two sweeps meet</label>
+        <label class="check"><input id="showOrder" type="checkbox" /> Hanging order numbers</label>
+        <label class="check"><input id="showImages" type="checkbox" /> Photos (library only)</label>
+        <h2>Steps</h2>
+        <input id="step" type="range" min="0" max="0" value="0" />
+        <label class="check"><input id="follow" type="checkbox" checked /> Follow the current step</label>
+        <div class="row"><button class="ghost" id="play">Play</button><button class="ghost" id="back">◀</button><button class="ghost" id="fwd">▶</button><span id="stepLabel"></span></div>
+        <div id="status"></div>
+      </aside>
+      <div id="stage"><canvas id="canvas"></canvas></div>
+      <aside class="right">
+        <h2>Measures</h2>
+        <table id="metrics"></table>
+        <h2>Legend</h2>
+        <div class="legend" id="legend"></div>
+        <h2>This step</h2>
+        <div id="decision">Step through the wall to see each decision.</div>
+        <h2>Selected frame</h2>
+        <div id="detail">Click a frame to jump to the step that hung it.</div>
+      </aside>
+    </div>
+    <script type="module" src="./main.ts"></script>
+  </body>
+</html>

@@ -15,6 +15,16 @@ The core product surface in this repo: a large, minimal, gapless web page of pho
 - **Surfaced to users:** yes — this is the product itself
 - **Notes:** the wall is photo-first, visually minimal, gapless, and browsed via true two-axis trackpad panning or mouse click-drag panning rather than vertical scrolling
 
+### Photo hall
+A 3D gallery at `/hall`: a looping hallway under a glass barrel vault, straight or bent into a ring, whose two walls are hung with the wall's photos in frames, walked through first-person (WASD and mouse, or drag and pinch).
+
+- **Lives in:** `docs/product/photo-wall-experience.md` (Photo hall); code in `src/client/src/features/hall/`
+- **Why it exists:** a second way to see the same photos, as if walking through a gallery
+- **Used by:** the hall layout (`hallLayout.ts`: the framed wall's spiral packer, `buildSpiralWallWithin` in `spiralWall.ts`, run bay by bay), the ring bend (`hallShape.ts`), the three.js scene (`hallScene.ts`, which builds 3D frames from the framed wall's frame art)
+- **Change risk:** medium — it reuses the wall's photo query and framed-wall packer, so changes there show up here too
+- **Surfaced to users:** yes — the `/hall` page
+- **Notes:** favorites alternate between the two walls so each gets half; textures load by distance from the walker
+
 ### Photos directory
 The configured filesystem directory that supplies the photo collection shown by the wall.
 

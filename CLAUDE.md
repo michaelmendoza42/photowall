@@ -16,6 +16,8 @@ npm run test:browser       # Playwright; webServer runs fixtures:generate + buil
 npx playwright test playwright/wheel-momentum.spec.ts --project=chromium-desktop   # one spec
 npm run build && npm start # production build (dist/client + dist/server) and run
 npm run curation:reconcile # after moving library folders on disk: re-key stars/private/edits/albums/shares (dry run; add -- --apply)
+npm run viz:packer         # packer visualizer on :5202: the framed wall step by step, seams and measures (library albums via VIZ_API, default :5200)
+npm run report:packer      # the visualizer's measures over a fixed set of walls, with a score to compare packer changes by
 ```
 
 - Playwright boots the real production server against `fixtures/library-smoke/` with a temp data dir. Set `PLAYWRIGHT_REUSE_EXISTING_SERVER=true` to reuse a running one. Mobile specs only run under the `chromium-mobile` project when they're listed in its `testMatch` in `playwright.config.ts`, so add new mobile specs there.
@@ -36,7 +38,7 @@ Single-package TypeScript app: `src/server` (Fastify), `src/client` (React + Vit
 **Client wall** (`src/client/src/features/wall/`) is where most of the complexity lives:
 - `WallShell` orchestrates the wall. It picks between `SingleStreamWallView` (a looping/wrapping single stream) and `GroupedWallView` (album areas with signposts), and hosts the controls, debug overlay and `FocusedPhotoLightbox` modal.
 - Rendering is Pixi-first. `PixiWallSurface`/`pixiScene.ts` draw the tiles and `WallCanvas` handles input. A DOM hit-target bridge keeps hover/click/tap working. `textureScheduler.ts` and `mediaSourceResolver.ts` pick derivative tiers.
-- Layout is pure and unit-tested: `packer.ts`/`groupedPacker.ts` build the gapless packing, `virtualization.ts`/`singleStreamRenderWindow.ts` handle windowing, and `dynamicLoading.ts`/`groupedLoading.ts` decide when to fetch the next page.
+- Layout is pure and unit-tested: `packer.ts`/`groupedPacker.ts`/`radialWall.ts` build the gapless and spaced packing, `galleryWall.ts` the framed wall (a gallery wall on a fine grid), `virtualization.ts`/`singleStreamRenderWindow.ts` handle windowing, and `dynamicLoading.ts`/`groupedLoading.ts` decide when to fetch the next page.
 - Input and motion have hooks and pure math kept separate: `dragGesture.ts`, `dragMomentum.ts` + `usePanMomentum.ts` (wheel/drag inertia), `useTouchPinchZoom.ts` and `useRafCameraPublisher.ts`. Camera state lives in `src/client/src/state/camera.ts`.
 
 Server data access goes through React Query hooks in `src/client/src/hooks/`, which wrap `src/client/src/api/`.
