@@ -295,6 +295,20 @@ function hangSpiral(options: GalleryWallOptions, fixed: Rect | null): Hung | nul
     }
     return usual;
   };
+  /**
+   * Whether a photo has an ordinary width its frame keeps most of its height
+   * at under the size cap. One that hasn't (a very tall portrait under a low
+   * cap) hangs capped instead, rather than fit nowhere and empty the wall.
+   */
+  const fitsUnderCap = new Map<PhotoQueryRecord, boolean>();
+  const fitsCap = (photo: PhotoQueryRecord) => {
+    let fits = fitsUnderCap.get(photo);
+    if (fits === undefined) {
+      fits = WIDTHS.some((w) => capFor(w) >= heightFor(photo, w) * 0.75);
+      fitsUnderCap.set(photo, fits);
+    }
+    return fits;
+  };
   const hangsLarge = new Set(
     photos
       .filter((photo) => options.large.has(photo.id))
@@ -709,7 +723,7 @@ function hangSpiral(options: GalleryWallOptions, fixed: Rect | null): Hung | nul
         for (const w of widths) {
           const natural = heightFor(photo, w);
           const h = Math.min(natural, capFor(w));
-          if (h < natural * 0.75) {
+          if (h < natural * 0.75 && (fitsCap(photo) || !WIDTHS.includes(w))) {
             reject('too big for the size cap');
             continue;
           }

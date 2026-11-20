@@ -84,6 +84,24 @@ describe('framed gallery wall', () => {
     expect(tiles.length - originals.length).toBeLessThan(photos.length * 0.15);
   });
 
+  it('still hangs a photo too tall for the size cap at every width, rather than nothing', () => {
+    // A portrait featured photo in a short box hangs small, so the size cap
+    // (a share of its area) is low; a very tall portrait fits under it at
+    // no width. It hangs capped, and the rest of the wall with it.
+    const photos = Array.from({ length: 300 }, (_, index) => photo(index, 7919));
+    const portrait = photos.find((each) => each.height > each.width)!;
+    const tall = [301, 302, 303].map((index) => ({ ...photo(index, 7919, 1000), width: 2084, height: 5236, aspectRatio: 2084 / 5236 }));
+    const wall = buildWallLayout({
+      photos: [...photos, ...tall],
+      referenceWidth: 2650,
+      featuredBox: { width: 1075, height: 550 },
+      featuredPhotoIds: new Set([portrait.id]),
+      spacing: 'framed',
+    });
+    const hung = new Set(tilesOf(wall).map((tile) => tile.photoId));
+    expect(hung.size).toBe(photos.length + tall.length);
+  });
+
   it('hangs the featured photo at the middle of the wall, where it opens', () => {
     const photos = Array.from({ length: 300 }, (_, index) => photo(index, 7919));
     const wall = framedWall(photos);
