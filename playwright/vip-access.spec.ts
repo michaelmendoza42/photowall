@@ -77,7 +77,7 @@ test('a guest with the VIP PIN sees private photos until the curator changes it'
   await page.request.post(`/api/curation/photos/${album.id}/private`, { data: { private: true } });
 
   await page.goto('/');
-  await openControls(page);
+  await page.getByTestId('curator-menu-trigger').click();
   await expect(page.getByTestId('controls-vip-pin-status')).toContainText('Set a VIP PIN');
   await page.getByTestId('controls-vip-pin').fill(VIP_PIN);
   await page.getByTestId('controls-vip-pin-set').click();

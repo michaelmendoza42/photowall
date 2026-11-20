@@ -39,6 +39,8 @@ const PhotosQuerySchema = z.object({
   folder: z.preprocess(toArray, z.array(z.string())).optional(),
   exclude: z.preprocess(toArray, z.array(z.string())).optional(),
   starred: z.enum(['1', 'true']).optional(),
+  /** Curator-only: leave out photos the curator has processed. */
+  unprocessed: z.enum(['1', 'true']).optional(),
 });
 
 function toArray(value: unknown): unknown {
@@ -105,10 +107,17 @@ export async function registerPhotoRoutes(
           (deps.curation.getSettings()?.defaultStarred ?? false) && catalog.starred.length > 0,
       });
 
+      // Only the curator's own catalog carries review state to filter on.
+      const unprocessedOnly =
+        params.unprocessed !== undefined && deps.curation.viewRoleOf(request) === 'curator';
+      const selection = resolved.starred
+        ? { photos: withStarred(catalog, resolved), filters: NO_FILTERS }
+        : { photos: catalog.photos, filters: resolved };
       const slice = slicePhotoPage({
-        ...(resolved.starred
-          ? { photos: withStarred(catalog, resolved), filters: NO_FILTERS }
-          : { photos: catalog.photos, filters: resolved }),
+        ...selection,
+        ...(unprocessedOnly
+          ? { photos: selection.photos.filter((photo) => photo.review?.processed !== true) }
+          : {}),
         afterRelativePath,
         afterId,
         limit: params.limit,
@@ -156,7 +165,7 @@ function snapshotChanged(
  * With nothing picked, the wall shows the curator's default view (when
  * there is one) rather than the whole library.
  */
-function resolveFilters(input: {
+export function resolveFilters(input: {
   years: number[];
   folders: string[];
   excludeFolders: string[];
@@ -188,7 +197,7 @@ const NO_FILTERS: ResolvedPhotoFilters = { years: [], folders: [], excludeFolder
  * The Starred album plus whatever folders are picked, each photo once,
  * in library order. With only Starred picked, just the starred photos.
  */
-function withStarred(catalog: Catalog, filters: ResolvedPhotoFilters): CatalogPhoto[] {
+export function withStarred(catalog: Catalog, filters: ResolvedPhotoFilters): CatalogPhoto[] {
   const anyFolderRule = filters.years.length > 0 || filters.folders.length > 0;
   const picked = anyFolderRule
     ? catalog.photos.filter((photo) => matchesFilters(photo, filters))
@@ -202,4 +211,11 @@ function withStarred(catalog: Catalog, filters: ResolvedPhotoFilters): CatalogPh
 
 function dedupe<T>(values: T[]): T[] {
   return [...new Set(values)];
+}
+
+/** Every photo a resolved filter set selects from the catalog, in library order. */
+export function selectedPhotos(catalog: Catalog, filters: ResolvedPhotoFilters): CatalogPhoto[] {
+  return filters.starred
+    ? withStarred(catalog, filters)
+    : catalog.photos.filter((photo) => matchesFilters(photo, filters));
 }

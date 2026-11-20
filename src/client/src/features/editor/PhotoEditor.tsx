@@ -117,6 +117,8 @@ export interface PhotoEditorProps {
   /** Save the edit; a neutral edit means "back to the original". */
   onSave: (edit: PhotoEdit) => void;
   onRevert: () => void;
+  /** Run this Auto once the photo and its camera info have loaded, on the Crop tab. */
+  autoOnOpen?: AutoMode;
 }
 
 /**
@@ -126,12 +128,12 @@ export interface PhotoEditorProps {
  * changed.
  */
 export function PhotoEditor(props: PhotoEditorProps): JSX.Element {
-  const { photo, saving, error, onCancel, onSave, onRevert } = props;
+  const { photo, saving, error, onCancel, onSave, onRevert, autoOnOpen } = props;
   const stageRef = useRef<HTMLDivElement>(null);
   const sceneRef = useRef<EditorScene | null>(null);
   // Defaults first, so a recipe saved before a field existed still has it.
   const [edit, setEdit] = useState<PhotoEdit>(() => ({ ...NEUTRAL_EDIT, ...photo.edit }));
-  const [tab, setTab] = useState<Tab>(readStoredTab);
+  const [tab, setTab] = useState<Tab>(() => (autoOnOpen ? 'crop' : readStoredTab()));
   const [aspect, setAspect] = useState<Aspect>('free');
   const [frame, setFrame] = useState<ScreenRect | null>(null);
   const [size, setSize] = useState<{ width: number; height: number } | null>(null);
@@ -284,6 +286,14 @@ export function PhotoEditor(props: PhotoEditorProps): JSX.Element {
       setAutoBusy(null);
     }
   };
+
+  // Opened to fix tilt: straighten as soon as the photo and focal length are in.
+  const autoRanRef = useRef(false);
+  useEffect(() => {
+    if (!autoOnOpen || autoRanRef.current || !size || cameraFocal === undefined) return;
+    autoRanRef.current = true;
+    void runAuto(autoOnOpen);
+  });
 
   const canCropToFrame = found !== null && turned !== null && found.rotation === edit.rotation && found.lens === edit.lensDistortion;
   const cropToFrame = () => {

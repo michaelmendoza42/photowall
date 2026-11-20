@@ -247,7 +247,9 @@ export type CurationErrorCode =
   | 'share_not_found'
   | 'featured_exists'
   | 'frame_invalid'
-  | 'display_invalid';
+  | 'display_invalid'
+  | 'review_scope_invalid'
+  | 'snapshot_unavailable';
 
 export interface CurationErrorResponse {
   error: CurationErrorCode;

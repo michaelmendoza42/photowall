@@ -10,6 +10,7 @@
 import { hiddenFolderDepth, type PhotoFrame } from './curation.js';
 import type { PhotoEdit } from './edits.js';
 import type { YearSource } from './library.js';
+import type { PhotoReviewState } from './review.js';
 
 /** Server-defined hard cap on a single page request. */
 export const PHOTOS_PAGE_MAX_LIMIT = 5000;
@@ -55,6 +56,8 @@ export interface PhotoQueryRecord {
   featured?: boolean;
   /** The frame and mat the curator picked for it; without one it gets a random frame. */
   frame?: PhotoFrame;
+  /** Curator-only: review flags and whether it has been processed. */
+  review?: PhotoReviewState;
 }
 
 /** Reason a snapshot-bound cursor is no longer usable. */
@@ -105,6 +108,8 @@ export interface PhotosQueryFilters {
   excludeFolders?: string[];
   /** Include the Starred album (alongside any folders). */
   starred?: boolean;
+  /** Curator-only: leave out photos the curator has processed. */
+  unprocessed?: boolean;
 }
 
 /** Filters as the server applied them. */

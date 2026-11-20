@@ -103,6 +103,7 @@ test('the server owner chooses the PIN on /curate, then albums start in storage'
   await expect.poll(() => new URL(page.url()).pathname).toBe('/');
 
   // Locked, the wall is a viewer's: every album is in storage.
+  await openCuratorMenu(page);
   await page.getByTestId('controls-curator-logout').click();
   await expect(page.getByTestId('wall-shell')).toHaveAttribute(
     'data-screen',
@@ -130,7 +131,10 @@ test('the server owner chooses the PIN on /curate, then albums start in storage'
   await display2024.click();
   await expect(display2024).toHaveAttribute('data-display', 'all');
 
+  await openCuratorMenu(page);
   await page.getByTestId('controls-curator-logout').click();
+  await expect(page.getByTestId('curator-menu')).toHaveCount(0);
+  await openControls(page);
   await expect(page.getByTestId('controls-panel')).toHaveAttribute('data-curator', 'false');
   await expect(page.getByTestId('controls-folder-2024')).toBeVisible();
   await expect(page.getByTestId('controls-folder-2023')).toHaveCount(0);
@@ -409,6 +413,17 @@ async function openControls(page: Page): Promise<void> {
 async function closeControls(page: Page): Promise<void> {
   await page.getByTestId('controls-trigger').click();
   await expect(page.getByTestId('controls-panel')).toHaveCount(0);
+}
+
+/** The curator's own menu: review, defaults, guests, Lock. */
+async function openCuratorMenu(page: Page): Promise<void> {
+  await page.getByTestId('curator-menu-trigger').click();
+  await expect(page.getByTestId('curator-menu-panel')).toBeVisible();
+}
+
+async function closeCuratorMenu(page: Page): Promise<void> {
+  await page.getByTestId('curator-menu-trigger').click();
+  await expect(page.getByTestId('curator-menu-panel')).toHaveCount(0);
 }
 
 interface PhotoRow {
@@ -715,10 +730,12 @@ test('the curator hangs the wall with spacing and frames; guests start there and
   await expect(shell).toHaveAttribute('data-screen', 'ready', { timeout: 60_000 });
   await expect(wall).toHaveAttribute('data-spacing', 'none');
 
-  // The curator's defaults: a framed wall, frames in the photo view.
-  await openControls(page);
+  // The curator's defaults (in the curator menu): a framed wall, frames in the photo view.
+  await openCuratorMenu(page);
   await page.getByTestId('controls-default-spacing-framed').click();
   await page.getByTestId('controls-default-lightbox-frames').check();
+  await closeCuratorMenu(page);
+  await openControls(page);
   await expect(page.getByTestId('controls-spacing-framed')).toHaveAttribute('aria-checked', 'true');
   await closeControls(page);
   await expect(wall).toHaveAttribute('data-spacing', 'framed');
@@ -744,7 +761,7 @@ test('the curator hangs the wall with spacing and frames; guests start there and
   await expect(frame).toHaveAttribute('data-mat', 'cream');
   await page.getByTestId('focused-photo-close').click();
 
-  // Hovering pops a framed photo, frame and all, to half the photo view's size.
+  // Hovering pops a framed photo, frame and all, to half the photo view's size (at least a quarter larger).
   await page.getByTestId('controls-trigger').hover();
   const hovered = await pickCenteredTile(page);
   const hoveredId = (await hovered.getAttribute('data-photo-id'))!;
@@ -756,8 +773,12 @@ test('the curator hangs the wall with spacing and frames; guests start there and
   await page.waitForTimeout(400);
   const popBox = (await pop.boundingBox())!;
   await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+  // Measured once the frame has been lifted off the wall into the view.
+  await expect(page.getByTestId('focused-photo-modal')).toHaveAttribute('data-lift-phase', 'open');
+  await frame.evaluate((el) => Promise.all(el.getAnimations().map((a) => a.finished)));
   const viewBox = (await frame.boundingBox())!;
-  const expected = Math.max(box.width * 1.08, viewBox.width / 2);
+  // A framed photo grows at least a quarter, so its lift has room to read.
+  const expected = Math.max(box.width * 1.25, viewBox.width / 2);
   expect(popBox.width / expected).toBeGreaterThan(0.85);
   expect(popBox.width / expected).toBeLessThan(1.15);
   await page.getByTestId('focused-photo-close').click();
@@ -855,11 +876,11 @@ test('fancy frames are their own group, and random frames can come from them', a
     return styles;
   };
   for (const style of await unpicked()) expect(fancy).not.toContain(style);
-  await openControls(page);
+  await openCuratorMenu(page);
   await expect(page.getByTestId('controls-random-frames-standard')).toHaveAttribute('aria-checked', 'true');
   await page.getByTestId('controls-random-frames-fancy').click();
   await expect(page.getByTestId('controls-random-frames-fancy')).toHaveAttribute('aria-checked', 'true');
-  await closeControls(page);
+  await closeCuratorMenu(page);
   for (const style of await unpicked()) expect(fancy).toContain(style);
 
   // Put things back for the tests after this one.
@@ -883,10 +904,12 @@ test('the curator previews the wall as a guest and keeps curating', async ({ pag
   await expect(page.getByTestId('wall-shell')).toHaveAttribute('data-screen', 'ready', {
     timeout: 60_000,
   });
-  await openControls(page);
+  await openCuratorMenu(page);
   await page.getByTestId('controls-preview-guest').check();
   await expect(page.getByTestId('guest-preview-badge')).toBeVisible();
+  await closeCuratorMenu(page);
   // The curator's tools are still in the menu.
+  await openControls(page);
   await expect(page.getByTestId('controls-folder-display-2024')).toBeVisible();
   await closeControls(page);
 

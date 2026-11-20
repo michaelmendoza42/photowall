@@ -8,16 +8,16 @@ Repeatable setup, startup, and troubleshooting procedure for running `photo-wall
 
 ## Production
 
-Production is the Portainer stack `photo-wall` on mmdebian: `http://mmdebian.local:8092/`. It deploys only when Michael pushes `main` from mmdebian. A post-push hook starts project-admin's `portfolio-deploy-sync@photo-wall`, which builds the exact pushed commit, checks a candidate container's `/healthz`, then updates the stack through homelab-admin's `portainer-control`. Never start, rebuild, recreate, or retag the production container by hand; policy is `~/Projects/Code/project-admin/docs/standards/app-deployment.md`.
+Production is the Portainer stack `photo-wall` on the host: `http://<host>.local:8092/`. It deploys only when the owner pushes `main` from the host. A post-push hook starts project-admin's `portfolio-deploy-sync@photo-wall`, which builds the exact pushed commit, checks a candidate container's `/healthz`, then updates the stack through homelab-admin's `portainer-control`. Never start, rebuild, recreate, or retag the production container by hand; policy is `~/Projects/Code/project-admin/docs/standards/app-deployment.md`.
 
 `deploy/compose.portainer.yaml` is the reference copy of the stack. Production:
 
 - mounts the library writable at `/photos`, so the curator can hide photos;
-- keeps its own data root at `/home/michael/docker/photo-wall/data` (snapshot, thumbnail cache, playlists). It is separate from the native dev server's `.photo-wall-data` because the snapshot and the library-root override record the library path each server sees (`/photos` in the container, `/mnt/hateno/...` natively), so a shared data root would make each server rescan over the other's snapshot;
+- keeps its own data root at `/path/to/photo-wall-data` (snapshot, thumbnail cache). It is separate from the native dev server's `.photo-wall-data` because the snapshot and the library-root override record the library path each server sees (`/photos` in the container, the host path natively), so a shared data root would make each server rescan over the other's snapshot;
 - shares curation with the native dev server by mounting the dev checkout's `.photo-wall-data/curation` at `/curation`;
 - runs as uid 1000, so files it creates (including `_hidden` folders) stay owned by michael.
 
-The native dev server managed by the LAN Services dashboard stays on `http://mmdebian.local:5176/`.
+The native dev server managed by the LAN Services dashboard stays on `http://<host>.local:5176/`.
 
 The steps below run a **local Docker preview** (`compose.yaml`: project `photo-wall-local`, image `photo-wall:local`, port 8093). Use it to debug a container-only problem before pushing; it never touches production.
 
@@ -41,7 +41,7 @@ Use this runbook when you need to:
 
    Required keys:
 
-   - `PHOTO_WALL_HOST_LIBRARY_PATH` — host path to the source photo library (the current operator host uses `/mnt/sigma/Files/users/michael/Projects/Photography`)
+   - `PHOTO_WALL_HOST_LIBRARY_PATH` — host path to the source photo library (e.g. `/path/to/Photography`)
    - `PHOTO_WALL_LOCAL_DATA_PATH` — host path for the preview's writable app state (default `./.photo-wall-data-local`; create it first so it's owned by you)
    - `PHOTO_WALL_LOCAL_PORT` — preview host port (default `8093`)
 
@@ -87,10 +87,10 @@ Use this runbook when you need to:
 6. Validate LAN reachability from another device on the same network:
 
    ```text
-   http://mmdebian.local:8093/
+   http://<host>.local:8093/
    ```
 
-   Production is on `8092` and the native dev server on `5176`. The bare hostname (`http://mmdebian.local/`) is a different service on port 80.
+   Production is on `8092` and the native dev server on `5176`. The bare hostname (`http://<host>.local/`) is a different service on port 80.
 
 7. If the app opens with the wrong or missing root, use the in-app root editor:
 
@@ -259,10 +259,10 @@ Both snapshots are process/page-lifetime aggregates and contain no photo IDs, fi
 - Added the server and browser media-diagnostics commands plus an ordered interpretation guide for empty or non-loading pictures.
 
 ### 2026-07-17
-- Recorded the current deployment route `http://mmdebian.local:5176/` while preserving the configured/default Compose-port procedure, and clarified that the bare hostname is not Photo Wall.
+- Recorded the current deployment route `http://<host>.local:5176/` while preserving the configured/default Compose-port procedure, and clarified that the bare hostname is not Photo Wall.
 
 ### 2026-07-16
-- Recorded `/mnt/sigma/Files/users/michael/Projects/Photography` as the current operator host library path.
+- Recorded `/path/to/Photography` as the current operator host library path.
 
 ### 2026-06-10
 - Added the operator-facing in-app library-root recovery step and clarified when the local picker is only a best-effort prefill helper.

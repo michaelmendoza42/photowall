@@ -2,7 +2,7 @@
  * Draw the wall layout as pictures, from the real layout code.
  *
  *   npm run layout:viz                 # sample albums
- *   npm run layout:viz -- --server http://192.168.68.134:5176   # + the live library
+ *   npm run layout:viz -- --server http://<lan-ip>:5176   # + the live library
  *
  * Each picture tiles 2×2 copies of the wall, the way the loop places them,
  * so the seams where copies meet are visible. Albums get their own hue;

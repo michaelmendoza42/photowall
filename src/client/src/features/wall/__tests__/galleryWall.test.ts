@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { PhotoQueryRecord } from '../../../../../shared/api/photos.js';
 import { buildWallLayout } from '../useRadialWallLayout.js';
 import type { PackedTile } from '../packer.js';
+import { measureWall } from '../wallMetrics.js';
 
 function photo(index: number, seed: number, starredEvery = 9): PhotoQueryRecord {
   const r = (index * seed) % 100;
@@ -149,6 +150,24 @@ describe('framed gallery wall', () => {
         }
       }
       expect(closest).toBeGreaterThanOrEqual(wall.gap - 0.5);
+    }
+  });
+
+  it('keeps every frame close to its photo\'s shape: its mat takes up a little, never a lot', () => {
+    // A mix with panoramas and squares, the shapes that used to end up in
+    // frames of mostly mat to close a gap.
+    for (const seed of [7919, 104729, 15485863]) {
+      const photos = Array.from({ length: 220 }, (_, index) => photo(index, seed));
+      const layout = framedWall(photos);
+      const tiles = tilesOf(layout);
+      const { worstShape, badShapes } = measureWall(tiles, {
+        columnWidth: COLUMN,
+        gap: layout.gap,
+        featuredPhotoIds: layout.featuredPhotoIds,
+        photos,
+      });
+      expect(worstShape).toBeLessThanOrEqual(1.31);
+      expect(badShapes).toBe(0);
     }
   });
 

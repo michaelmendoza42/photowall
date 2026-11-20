@@ -8,7 +8,7 @@ This note records the current technical shape the project should preserve while 
 
 ## Context
 
-The intended runtime is Docker. The app operates against one configured host photo library exposed to the container as a read-only mount, unless the curator is allowed to hide photos (see below); the current operator deployment points at `/mnt/sigma/Files/users/michael/Projects/Photography`. Mutable application state (snapshots and derivative image cache) belongs on a separate writable mount, not on the photo library mount. Curation state (album display settings, the default view, the photo-move log, light-edit recipes and share links) lives in its own curation folder, by default `<data root>/curation`.
+The intended runtime is Docker. The app operates against one configured host photo library exposed to the container as a read-only mount, unless the curator is allowed to hide photos (see below); the current operator deployment points at `/path/to/Photography`. Mutable application state (snapshots and derivative image cache) belongs on a separate writable mount, not on the photo library mount. Curation state (album display settings, the default view, the photo-move log, light-edit recipes and share links) lives in its own curation folder, by default `<data root>/curation`.
 
 The MVP is explicitly a trusted-LAN-only app: it is intended to run on the operator's home network without accounts or internet exposure. The one auth boundary is the curator PIN.
 
@@ -77,7 +77,7 @@ The MVP is explicitly a trusted-LAN-only app: it is intended to run on the opera
 - Added the bounded server/browser media-diagnostics boundary and its privacy constraints.
 
 ### 2026-07-16
-- Recorded `/mnt/sigma/Files/users/michael/Projects/Photography` as the current operator deployment's host photo-library root.
+- Recorded `/path/to/Photography` as the current operator deployment's host photo-library root.
 
 ### 2026-06-10
 - Clarified that the Pixi-first wall is now the only supported wall implementation path, with single-stream and grouped browsing treated as layout modes rather than renderer choices.

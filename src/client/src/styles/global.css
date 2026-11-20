@@ -380,6 +380,108 @@ body {
 	/* The frame is drawn edge to edge; no rounded corners. */
 	border-radius: 0;
 	background-size: 100% 100%;
+	/*
+	 * Lifted off the wall by its bottom-right corner: that corner tilts
+	 * toward the viewer and its shadow falls longer, down and to the right.
+	 */
+	transform: translate3d(
+			var(--hover-preview-left, 0px),
+			var(--hover-preview-top, 0px),
+			0
+		)
+		var(--hover-lift-full, translate(0px, 0px));
+	box-shadow:
+		2px 6px 14px rgba(0, 0, 0, 0.4),
+		14px 30px 56px -10px rgba(0, 0, 0, 0.72);
+	/* The lift itself grows it, played from script (LIFT): no flat scale-up as unframed pops have. */
+	animation: none;
+}
+
+/*
+ * A lifted frame's sides (FrameSides): they stand back from its face and
+ * show only while it tilts, shaded darker than the moulding's face.
+ */
+.wall-hover-preview--framed,
+.focused-photo__frame[data-lifted] {
+	transform-style: preserve-3d;
+}
+
+.wall-hover-preview--framed {
+	/* Sides stand outside the face; 3D needs it unclipped. */
+	overflow: visible;
+}
+
+.frame-side {
+	position: absolute;
+	pointer-events: none;
+	/* Square to the viewer, the frame's face hides them; tilted, their outer part shows. */
+	background-image: linear-gradient(rgba(0, 0, 0, 0.35), rgba(0, 0, 0, 0.55));
+}
+
+.frame-side--bottom {
+	left: 0;
+	bottom: 0;
+	width: 100%;
+	transform-origin: bottom center;
+	transform: rotateX(90deg);
+}
+
+.frame-side--top {
+	left: 0;
+	top: 0;
+	width: 100%;
+	transform-origin: top center;
+	transform: rotateX(-90deg);
+}
+
+.frame-side--left {
+	top: 0;
+	left: 0;
+	height: 100%;
+	transform-origin: center left;
+	transform: rotateY(90deg);
+	background-image: linear-gradient(90deg, rgba(0, 0, 0, 0.45), rgba(0, 0, 0, 0.6));
+}
+
+/* Light on a lifted frame's glass, sliding across it as the frame leans. */
+.wall-hover-preview__glare {
+	position: absolute;
+	inset: 0;
+	pointer-events: none;
+	opacity: 0;
+	transform: translateZ(1px);
+	background: radial-gradient(
+		60% 60% at var(--glare-x, 50%) var(--glare-y, 50%),
+		rgba(255, 255, 255, 0.32),
+		rgba(255, 255, 255, 0) 70%
+	);
+}
+
+.frame-side--right {
+	top: 0;
+	right: 0;
+	height: 100%;
+	transform-origin: center right;
+	transform: rotateY(-90deg);
+	background-image: linear-gradient(90deg, rgba(0, 0, 0, 0.6), rgba(0, 0, 0, 0.45));
+}
+
+.wall-hover-preview--framed.wall-hover-preview--settling {
+	animation: wall-hover-drop 140ms ease-in forwards;
+}
+
+@keyframes wall-hover-drop {
+	to {
+		transform: translate3d(
+				var(--hover-preview-left, 0px),
+				var(--hover-preview-top, 0px),
+				0
+			)
+			var(--hover-lift-flat, translate(0px, 0px));
+		box-shadow:
+			0 0 0 rgba(0, 0, 0, 0),
+			0 0 0 rgba(0, 0, 0, 0);
+	}
 }
 
 .wall-hover-preview__framed-photo {
@@ -402,8 +504,18 @@ body {
 }
 
 @media (prefers-reduced-motion: reduce) {
-	.wall-hover-preview {
+	.wall-hover-preview,
+	.wall-hover-preview--framed {
 		animation: none;
+	}
+
+	/* Reduced motion keeps the flat pop: no tilt. */
+	.wall-hover-preview--framed {
+		transform: translate3d(
+			var(--hover-preview-left, 0px),
+			var(--hover-preview-top, 0px),
+			0
+		);
 	}
 }
 
@@ -436,6 +548,58 @@ body {
 
 .focused-photo--lightbox .yarl__container {
 	cursor: zoom-out;
+	transition:
+		background-color 260ms ease,
+		backdrop-filter 260ms ease;
+}
+
+/*
+ * A framed photo picked up off the wall: the wall stays lit behind it,
+ * blurred rather than dimmed, and sharp while the frame comes off the wall
+ * or is hung back on close.
+ */
+.focused-photo--lightbox[data-lift-phase] {
+	--yarl__container_background_color: rgba(20, 17, 15, 0);
+}
+
+.focused-photo--lightbox[data-lift-phase] .yarl__container {
+	backdrop-filter: blur(var(--lift-backdrop-blur));
+	-webkit-backdrop-filter: blur(var(--lift-backdrop-blur));
+}
+
+.focused-photo--lightbox[data-lift-phase='open'] {
+	--lift-backdrop-blur: 10px;
+}
+
+.focused-photo--lightbox[data-lift-phase='lifting'],
+.focused-photo--lightbox[data-lift-phase='closing'] {
+	--lift-backdrop-blur: 0px;
+}
+
+/* Off the wall, the frame casts its shadow down and to the right. */
+.focused-photo--lightbox[data-lift-phase] .focused-photo__frame[data-frame] {
+	box-shadow:
+		2px 6px 14px rgba(0, 0, 0, 0.4),
+		14px 30px 56px -10px rgba(0, 0, 0, 0.6);
+}
+
+.focused-photo--lightbox[data-lift-phase] :is(
+		.focused-photo__close,
+		.focused-photo__nav,
+		.focused-photo__curator,
+		.focused-photo__album
+	) {
+	transition: opacity 200ms ease;
+}
+
+.focused-photo--lightbox[data-lift-phase='closing'] :is(
+		.focused-photo__close,
+		.focused-photo__nav,
+		.focused-photo__curator,
+		.focused-photo__album
+	) {
+	opacity: 0;
+	pointer-events: none;
 }
 
 .focused-photo--lightbox .yarl__slide {
@@ -1626,4 +1790,142 @@ button.album-tree__disclosure:focus-visible {
 .frame-picker__mat[data-selected='true'] {
 	border-color: var(--pw-accent);
 	color: var(--pw-fg);
+}
+
+/* ------------------------------------------------------------------ */
+/* Curator menu: its own button beside the controls, in the accent    */
+/* ------------------------------------------------------------------ */
+
+.curator-menu {
+	position: fixed;
+	top: clamp(0.85rem, 1.4vw, 1.2rem);
+	left: calc(clamp(0.85rem, 1.4vw, 1.2rem) + 40px);
+	z-index: 50;
+	display: flex;
+	flex-direction: column;
+	align-items: flex-start;
+	gap: 0.75rem;
+	pointer-events: none;
+}
+
+.curator-menu__trigger {
+	color: var(--pw-accent);
+	border-color: rgba(212, 180, 131, 0.45);
+	font-size: 13px;
+}
+
+.curator-menu__trigger:hover,
+.curator-menu__trigger:focus-visible {
+	border-color: var(--pw-accent);
+}
+
+.curator-menu[data-open="true"] .curator-menu__trigger {
+	background: rgba(212, 180, 131, 0.18);
+}
+
+/* Opens under the controls button's column, like the controls panel. */
+.curator-menu__panel {
+	margin-left: -40px;
+	border-color: rgba(212, 180, 131, 0.3);
+}
+
+.curator-menu__wide {
+	display: block;
+	width: 100%;
+	margin: 0.4rem 0;
+}
+
+/* Flag mode: a crosshair says a click flags rather than opens. */
+.wall[data-flag-mode="true"] canvas {
+	cursor: crosshair !important;
+}
+
+.flag-mode-badge {
+	border-color: rgba(212, 180, 131, 0.6);
+	color: var(--pw-accent);
+}
+
+/* Review bar in the photo view: flags, then the review actions. */
+.focused-photo__review {
+	position: absolute;
+	left: 50%;
+	bottom: clamp(0.75rem, 2vw, 1.25rem);
+	transform: translateX(-50%);
+	display: flex;
+	flex-direction: column;
+	align-items: center;
+	gap: 0.35rem;
+	/* Centered with left: 50%, so size to the buttons rather than half the screen. */
+	width: max-content;
+	max-width: calc(100vw - 2rem);
+	padding: 6px;
+	background: rgba(20, 17, 15, 0.55);
+	border-radius: 20px;
+	z-index: 1;
+}
+
+.focused-photo__review-row {
+	display: flex;
+	align-items: center;
+	flex-wrap: wrap;
+	justify-content: center;
+	gap: 0.4rem;
+}
+
+.focused-photo__review-row:empty {
+	display: none;
+}
+
+.focused-photo__review-done {
+	padding: 0.2rem 0.6rem;
+	color: var(--pw-fg);
+	font-size: 12px;
+}
+
+.focused-photo__album:has(+ .focused-photo__review) {
+	bottom: calc(clamp(0.75rem, 2vw, 1.25rem) + 52px);
+}
+
+.focused-photo__review-album {
+	padding: 0.2rem 0.6rem;
+	color: var(--pw-fg-muted);
+	font-size: 12px;
+}
+
+.focused-photo__review-count {
+	padding: 0.2rem 0.6rem;
+	color: var(--pw-fg);
+	font-size: 12px;
+	font-variant-numeric: tabular-nums;
+}
+
+.focused-photo__review-flag {
+	padding: 0.2rem 0.6rem;
+	border-radius: 999px;
+	background: rgba(212, 180, 131, 0.16);
+	border: 1px solid rgba(212, 180, 131, 0.45);
+	color: var(--pw-accent);
+	font-size: 12px;
+	letter-spacing: 0.04em;
+}
+
+.focused-photo__review-next {
+	border-color: rgba(212, 180, 131, 0.6);
+	color: var(--pw-accent);
+}
+
+.wall-hover-preview__review {
+	position: absolute;
+	top: 6px;
+	right: 6px;
+	min-width: 22px;
+	height: 22px;
+	padding: 0 5px;
+	border-radius: 999px;
+	background: rgba(20, 17, 15, 0.8);
+	color: var(--pw-accent);
+	font-size: 12px;
+	line-height: 22px;
+	text-align: center;
+	pointer-events: none;
 }

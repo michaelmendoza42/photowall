@@ -13,7 +13,7 @@ import {
   type CameraAngles,
   type Point,
 } from '../../../../../shared/api/editWarp.js';
-import { chooseFrame, quadFromPoints, quadQuality, segmentFamily, trustedVanishingPoint, type Segment } from './frameDetection.js';
+import { chooseFrame, quadFromPoints, quadQuality, segmentFamily, trustedVanishingPoint, type Segment } from '../../../../../shared/perspective/frameDetection.js';
 
 /** "framed": square up a picture frame. "general": straighten from the photo's lines. */
 export type AutoMode = 'framed' | 'general';

@@ -412,6 +412,11 @@ export function frameDepth(style: FrameStyle): number {
   return FRAME_DEPTH[style];
 }
 
+/** The moulding's outer edge color, which its sides (seen when it tilts) take. */
+export function frameSideColor(style: FrameStyle): string {
+  return STYLES[style].profile[0]!;
+}
+
 let shadowCanvas: HTMLCanvasElement | null = null;
 /** How far, in px, the shadow canvas's shadow fades out beyond its core. */
 export const SHADOW_SLICE_BLUR_PX = 36;

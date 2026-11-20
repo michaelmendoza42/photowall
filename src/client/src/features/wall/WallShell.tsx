@@ -27,8 +27,11 @@ import {
   useSetPhotoFrame,
   useSetPhotoPrivate,
   useStarPhoto,
+  useReviewMark,
+  useReviewScan,
+  useReviewStatus,
 } from '../../hooks/useCuration.js';
-import { createShare, fetchShare } from '../../api/curation.js';
+import { createShare, fetchReviewQueue, fetchShare } from '../../api/curation.js';
 import { queryKeys } from '../../hooks/queryKeys.js';
 import {
   SHARE_URL_PARAM,
@@ -48,6 +51,8 @@ import {
   type WallDisplayPreference,
 } from '../../state/wallDisplay.js';
 import { resolvePhotoFrame } from './featuredFrames.js';
+import { findWallTile, pickUpOrigin, wallTileAspect } from './frameLift.js';
+import type { FramePickUp } from '../modal/useFramePickUp.js';
 import { CurationToast, type CurationToastState } from './CurationToast.js';
 import {
   EMPTY_FILTERS,
@@ -68,6 +73,7 @@ import { FocusedPhotoLightbox } from '../modal/FocusedPhotoLightbox.js';
 import { PhotoEditor } from '../editor/PhotoEditor.js';
 import { isNeutralEdit, type PhotoEdit } from '../../../../shared/api/edits.js';
 import { ControlsPanel } from '../controls/ControlsPanel.js';
+import { CuratorPanel, type ReviewScope } from '../controls/CuratorPanel.js';
 import {
   INITIAL_FOCUSED_PHOTO_STATE,
   closeFocusedPhoto,
@@ -133,9 +139,44 @@ export function WallShell(): JSX.Element {
   const [camera, setCamera] = useState(INITIAL_CAMERA);
   const [wallStats, setWallStats] = useState<WallStats | null>(null);
   const [focusedPhoto, setFocusedPhoto] = useState(INITIAL_FOCUSED_PHOTO_STATE);
+  // On a framed wall the photo view lifts the photo off the wall: from
+  // where it was when clicked, leaving its spot bare until it's hung back.
+  const [pickUpFrom, setPickUpFrom] = useState<FramePickUp['from']>(null);
+  const [liftedTileKeys, setLiftedTileKeys] = useState<readonly string[]>([]);
+  // The photo view lifts a framed photo on from its hover pop, so the wall
+  // keeps the pop up until the photo view has taken it.
+  const [pickUpTaken, setPickUpTaken] = useState(false);
+  const lastPointerRef = useRef<{ x: number; y: number } | null>(null);
+  useEffect(() => {
+    function onPointerDown(event: PointerEvent): void {
+      lastPointerRef.current = { x: event.clientX, y: event.clientY };
+    }
+    window.addEventListener('pointerdown', onPointerDown, true);
+    return () => window.removeEventListener('pointerdown', onPointerDown, true);
+  }, []);
+  const pickUp = useMemo<FramePickUp>(
+    () => ({
+      from: pickUpFrom,
+      locate: findWallTile,
+      tileAspect: wallTileAspect,
+      onLiftedChange: setLiftedTileKeys,
+      onTaken: () => setPickUpTaken(true),
+    }),
+    [pickUpFrom],
+  );
+
+  // The review queue while the curator steps through it in the photo view.
+  const [reviewQueue, setReviewQueue] = useState<ReviewQueueState | null>(null);
+  const reviewQueueRef = useRef(reviewQueue);
+  reviewQueueRef.current = reviewQueue;
 
   const handlePhotoClose = useCallback(() => {
     setFocusedPhoto((prev) => closeFocusedPhoto(prev));
+    setPickUpFrom(null);
+    setLiftedTileKeys([]);
+    setPickUpTaken(false);
+    reviewQueueRef.current = null;
+    setReviewQueue(null);
   }, []);
 
   const statusQuery = useLibraryStatus();
@@ -158,6 +199,18 @@ export function WallShell(): JSX.Element {
   // every curator tool. Remembered on this browser.
   const [previewAsGuest, setPreviewAsGuest] = useState(() => readGuestPreview());
   const guestView = isCurator && session?.enabled === true && previewAsGuest;
+  const canCurate = isCurator && session?.enabled === true;
+  // The curator's own menu, and its review settings (scope and hiding
+  // processed photos are remembered on this browser).
+  const [curatorMenuOpen, setCuratorMenuOpen] = useState(false);
+  const [reviewScope, setReviewScope] = useState<ReviewScope>(() =>
+    readStored(REVIEW_SCOPE_STORAGE_KEY) === 'library' ? 'library' : 'wall',
+  );
+  const [hideProcessed, setHideProcessed] = useState(
+    () => readStored(HIDE_PROCESSED_STORAGE_KEY) === 'true',
+  );
+  // Flag mode: clicking a photo on the wall flags it for review instead of opening it.
+  const [flagMode, setFlagMode] = useState(false);
   const handleGuestPreviewChange = useCallback((on: boolean) => {
     setPreviewAsGuest(on);
     try {
@@ -183,6 +236,8 @@ export function WallShell(): JSX.Element {
   const movePhoto = useMovePhoto();
   const photoEdit = usePhotoEdit();
   const [editingPhoto, setEditingPhoto] = useState<PhotoQueryRecord | null>(null);
+  // "Auto straighten" opens the editor running Auto: General.
+  const [editAuto, setEditAuto] = useState<'general' | null>(null);
   const [editError, setEditError] = useState<string | null>(null);
   const rescanLibrary = useRescanLibrary();
   const [toast, setToast] = useState<CurationToastState | null>(null);
@@ -202,7 +257,13 @@ export function WallShell(): JSX.Element {
       : readWallSpot(),
   );
   const pendingSpotRef = useRef<WallSpot | null>(initialSpot);
-  const queryFilters = useMemo(() => toQueryFilters(filters), [filters]);
+  const queryFilters = useMemo(
+    () => ({
+      ...toQueryFilters(filters),
+      ...(hideProcessed && canCurate && !guestView ? { unprocessed: true } : {}),
+    }),
+    [filters, hideProcessed, canCurate, guestView],
+  );
 
   const devPageSize = parseDevPageSize();
   // The wall lays out the whole selection at once, so every photo record
@@ -286,6 +347,40 @@ export function WallShell(): JSX.Element {
     [successPages],
   );
   const firstPage = successPages[0];
+
+  // Review covers the albums on the wall, or the whole library.
+  const reviewFilters = reviewScope === 'wall' ? (firstPage?.appliedFilters ?? null) : null;
+  const reviewStatus = useReviewStatus(canCurate, reviewFilters);
+  const reviewScan = useReviewScan();
+  const reviewMark = useReviewMark();
+  // Reviewing: doing anything to a photo marks it processed (clearing a
+  // hand flag), so it leaves the queue; the view stays on it.
+  const processInQueue = useCallback(
+    (photo: PhotoQueryRecord) => {
+      if (!reviewQueueRef.current) return;
+      const review = photo.review;
+      if (review?.processed && !review.flags.includes('manual')) return;
+      reviewMark.mutate(
+        { photoId: photo.id, processed: true },
+        { onSuccess: (r) => setFocusedPhoto((prev) => updateFocusedPhoto(prev, r.photo)) },
+      );
+    },
+    [reviewMark.mutate],
+  );
+  // Opening the menu shows fresh counts (another tab may have changed them).
+  const refetchReviewStatus = reviewStatus.refetch;
+  useEffect(() => {
+    if (curatorMenuOpen && canCurate) void refetchReviewStatus();
+  }, [curatorMenuOpen, canCurate, refetchReviewStatus]);
+  // A finished scan has new flags for the wall's photos.
+  const scanRunning = reviewStatus.data?.scan.running === true;
+  const wasScanningRef = useRef(false);
+  useEffect(() => {
+    if (wasScanningRef.current && !scanRunning) {
+      void queryClient.invalidateQueries({ queryKey: ['photos'] });
+    }
+    wasScanningRef.current = scanRunning;
+  }, [scanRunning, queryClient]);
   const groupedFoundation = useMemo(() => {
     if (!firstPage) return null;
     return deriveGroupedWallFoundation({
@@ -340,8 +435,15 @@ export function WallShell(): JSX.Element {
     ],
   );
 
-  const handlePhotoOpen = useCallback((photo: PhotoQueryRecord) => {
+  // True: the photo view opens, and decides when the hover pop goes (keepHoverPop).
+  const handlePhotoOpen = useCallback((photo: PhotoQueryRecord): true => {
+    const origin = pickUpOrigin(photo.id, lastPointerRef.current);
+    setPickUpFrom(origin);
+    setPickUpTaken(false);
+    // Its spot stays bare from the hover straight on into the lift.
+    setLiftedTileKeys(origin?.tileKey ? [origin.tileKey] : []);
     setFocusedPhoto((prev) => openFocusedPhoto(prev, photo));
+    return true;
   }, []);
 
   const focusNavigatorRef = useRef<WallFocusNavigator | null>(null);
@@ -358,6 +460,18 @@ export function WallShell(): JSX.Element {
     const currentId = focusedPhotoIdRef.current;
     if (!currentId) return;
     lastStepDirectionRef.current = direction;
+    // Reviewing: step through the queue, not the wall.
+    const queue = reviewQueueRef.current;
+    if (queue) {
+      const index = queue.index + (direction === 'next' ? 1 : -1);
+      const next = queue.photos[index];
+      if (!next) return;
+      focusedPhotoIdRef.current = next.id;
+      reviewQueueRef.current = { ...queue, index };
+      setReviewQueue(reviewQueueRef.current);
+      setFocusedPhoto((prev) => openFocusedPhoto(prev, next));
+      return;
+    }
     const nextId = focusNavigatorRef.current?.step(currentId, direction);
     const next = nextId ? photosByIdRef.current.get(nextId) : undefined;
     if (!next) return;
@@ -771,6 +885,7 @@ export function WallShell(): JSX.Element {
         { photoId: photo.id, action },
         {
           onSuccess: (result) => {
+            processInQueue(result.photo);
             // Step on to the next photo so curating can continue.
             stepPast(photo.id, 'next');
             const verb = action === 'hide' ? 'Hidden' : 'Restored';
@@ -793,7 +908,7 @@ export function WallShell(): JSX.Element {
         },
       );
     },
-    [stepPast, movePhoto],
+    [stepPast, movePhoto, processInQueue],
   );
 
   const focusedPhotoRecord = focusedPhoto.photo;
@@ -820,6 +935,7 @@ export function WallShell(): JSX.Element {
             if (!leavesWall) {
               // Show the new state right away; the wall refetches behind.
               setFocusedPhoto((prev) => updateFocusedPhoto(prev, result.photo));
+              processInQueue(result.photo);
               return;
             }
             // Unstarred while showing in Favorites: it leaves the wall, so
@@ -839,7 +955,7 @@ export function WallShell(): JSX.Element {
         },
       );
     },
-    [stepPast, starPhoto],
+    [stepPast, starPhoto, processInQueue],
   );
   const curatorStar = useMemo(() => {
     if (!focusedPhotoRecord || !isCurator) return undefined;
@@ -874,6 +990,7 @@ export function WallShell(): JSX.Element {
           onSuccess: (result) => {
             setFeaturedConflict(null);
             setFocusedPhoto((prev) => updateFocusedPhoto(prev, result.photo));
+            processInQueue(result.photo);
           },
           onError: (err) => {
             const current = featuredConflictPhoto(err);
@@ -895,7 +1012,7 @@ export function WallShell(): JSX.Element {
         },
       );
     },
-    [setPhotoFeatured],
+    [setPhotoFeatured, processInQueue],
   );
   const curatorFeatured = useMemo(() => {
     if (!focusedPhotoRecord || !isCurator) return undefined;
@@ -927,13 +1044,16 @@ export function WallShell(): JSX.Element {
         setPhotoFrame.mutate(
           { photoId: focusedPhotoRecord.id, frame, mat },
           {
-            onSuccess: ({ photo }) => setFocusedPhoto((prev) => updateFocusedPhoto(prev, photo)),
+            onSuccess: ({ photo }) => {
+              setFocusedPhoto((prev) => updateFocusedPhoto(prev, photo));
+              processInQueue(photo);
+            },
             onError: (err) =>
               setToast({ message: `Could not change the frame: ${err.message}`, tone: 'error' }),
           },
         ),
     };
-  }, [focusedPhotoRecord, isCurator, setPhotoFrame]);
+  }, [focusedPhotoRecord, isCurator, setPhotoFrame, processInQueue]);
 
   const setPhotoPrivate = useSetPhotoPrivate();
   const curatorPrivate = useMemo(() => {
@@ -946,7 +1066,10 @@ export function WallShell(): JSX.Element {
         setPhotoPrivate.mutate(
           { photoId: focusedPhotoRecord.id, private: !isPrivate },
           {
-            onSuccess: ({ photo }) => setFocusedPhoto((prev) => updateFocusedPhoto(prev, photo)),
+            onSuccess: ({ photo }) => {
+              setFocusedPhoto((prev) => updateFocusedPhoto(prev, photo));
+              processInQueue(photo);
+            },
             onError: (err) =>
               setToast({
                 message: `Could not change ${focusedPhotoRecord.filename}: ${err.message}`,
@@ -955,15 +1078,139 @@ export function WallShell(): JSX.Element {
           },
         ),
     };
-  }, [focusedPhotoRecord, isCurator, setPhotoPrivate]);
+  }, [focusedPhotoRecord, isCurator, setPhotoPrivate, processInQueue]);
 
   const handleEditOpen = useMemo(() => {
     if (!focusedPhotoRecord || !isCurator) return undefined;
     return () => {
       setEditError(null);
+      setEditAuto(null);
       setEditingPhoto(focusedPhotoRecord);
     };
   }, [focusedPhotoRecord, isCurator]);
+
+  // Flag mode: a click on the wall flags the photo (or unflags it).
+  const toggleFlag = useCallback(
+    (photo: PhotoQueryRecord) => {
+      const flagged = photo.review?.flags.includes('manual') === true;
+      const mark = (on: boolean, undoable: boolean) =>
+        reviewMark.mutate(
+          { photoId: photo.id, flagged: on },
+          {
+            onSuccess: () =>
+              setToast({
+                message: `${on ? 'Flagged' : 'Unflagged'}: ${photo.filename}`,
+                ...(undoable ? { actionLabel: 'Undo', onAction: () => mark(!on, false) } : {}),
+              }),
+            onError: (err) =>
+              setToast({ message: `Could not flag ${photo.filename}: ${err.message}`, tone: 'error' }),
+          },
+        );
+      mark(!flagged, true);
+    },
+    [reviewMark.mutate],
+  );
+
+  // F turns flag mode on and off while the wall has the keyboard.
+  useEffect(() => {
+    if (!canCurate) return undefined;
+    function onKeyDown(event: KeyboardEvent): void {
+      if (event.key !== 'f' && event.key !== 'F') return;
+      if (event.altKey || event.ctrlKey || event.metaKey) return;
+      if (focusedPhotoIdRef.current || isTypingTarget(event.target)) return;
+      setFlagMode((on) => !on);
+    }
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [canCurate]);
+  useEffect(() => {
+    if (!canCurate) setFlagMode(false);
+  }, [canCurate]);
+
+  const [reviewLoading, setReviewLoading] = useState(false);
+  const handleStartReview = useCallback(() => {
+    setReviewLoading(true);
+    fetchReviewQueue(reviewFilters)
+      .then(({ photos: queued }) => {
+        const first = queued[0];
+        if (!first) {
+          setToast({ message: 'Nothing to review.' });
+          return;
+        }
+        setCuratorMenuOpen(false);
+        setFlagMode(false);
+        setPickUpFrom(null);
+        reviewQueueRef.current = { photos: queued, index: 0 };
+        setReviewQueue(reviewQueueRef.current);
+        setFocusedPhoto((prev) => openFocusedPhoto(prev, first));
+      })
+      .catch((err: Error) =>
+        setToast({ message: `Could not load the review queue: ${err.message}`, tone: 'error' }),
+      )
+      .finally(() => setReviewLoading(false));
+  }, [reviewFilters]);
+
+  // Changes to the focused photo (starred, edited, processed) show in the queue too.
+  useEffect(() => {
+    const photo = focusedPhoto.photo;
+    if (!photo) return;
+    setReviewQueue((queue) =>
+      queue && queue.photos.some((p) => p.id === photo.id && p !== photo)
+        ? { ...queue, photos: queue.photos.map((p) => (p.id === photo.id ? photo : p)) }
+        : queue,
+    );
+  }, [focusedPhoto.photo]);
+
+  // Step on through the queue, or finish it.
+  const advanceReview = useCallback(() => {
+    const queue = reviewQueueRef.current;
+    if (!queue) return;
+    if (queue.index + 1 < queue.photos.length) {
+      handleFocusStep('next');
+      return;
+    }
+    handlePhotoClose();
+    setToast({ message: `Review done: ${queue.photos.length} ${queue.photos.length === 1 ? 'photo' : 'photos'}` });
+  }, [handleFocusStep, handlePhotoClose]);
+
+  const curatorReview = useMemo(() => {
+    if (!focusedPhotoRecord || !canCurate) return undefined;
+    const photo = focusedPhotoRecord;
+    const state = photo.review;
+    const processed = state?.processed === true;
+    const flagged = state?.flags.includes('manual') === true;
+    const mark = (input: { processed: boolean } | { flagged: boolean }, then?: () => void) =>
+      reviewMark.mutate(
+        { photoId: photo.id, ...input },
+        {
+          onSuccess: (result) => {
+            setFocusedPhoto((prev) => updateFocusedPhoto(prev, result.photo));
+            then?.();
+          },
+          onError: (err) =>
+            setToast({ message: `Could not change ${photo.filename}: ${err.message}`, tone: 'error' }),
+        },
+      );
+    return {
+      flags: state?.flags ?? [],
+      ...(state?.tiltDeg !== undefined ? { tiltDeg: state.tiltDeg } : {}),
+      processed,
+      flagged,
+      pending: reviewMark.isPending,
+      ...(reviewQueue
+        ? { queue: { position: reviewQueue.index + 1, total: reviewQueue.photos.length } }
+        : {}),
+      onToggleProcessed: () => mark({ processed: !processed }),
+      // Reviewing: mark it processed (if it isn't yet) and move on.
+      onDone: () => (processed ? advanceReview() : mark({ processed: true }, advanceReview)),
+      onToggleFlag: () => mark({ flagged: !flagged }),
+      onAutoStraighten: () => {
+        setEditError(null);
+        setEditAuto('general');
+        setEditingPhoto(photo);
+      },
+    };
+  }, [focusedPhotoRecord, canCurate, reviewMark.mutate, reviewMark.isPending, reviewQueue, advanceReview]);
 
   // Save (or, with null, revert) an edit; the toast can undo it.
   const runEdit = useCallback(
@@ -976,6 +1223,7 @@ export function WallShell(): JSX.Element {
             onSuccess: (result) => {
               setEditingPhoto(null);
               setFocusedPhoto((prev) => updateFocusedPhoto(prev, result.photo));
+              processInQueue(result.photo);
               setToast({
                 message: `${next ? 'Edited' : 'Back to the original'}: ${target.filename}`,
                 ...(undoable
@@ -992,7 +1240,7 @@ export function WallShell(): JSX.Element {
       };
       apply(photo, edit, true);
     },
-    [photoEdit],
+    [photoEdit, processInQueue],
   );
 
   // A refetch of the same albums keeps the viewer's place on the wall.
@@ -1013,6 +1261,10 @@ export function WallShell(): JSX.Element {
     [photos, albumAreas],
   );
 
+  // Framed walls pick photos up off the wall, except under reduced motion
+  // or while reviewing a queue.
+  const pickUpEnabled = shownSpacing === 'framed' && !reviewQueue && !prefersReducedMotion();
+
   const sharedWallProps = {
     photos,
     featuredPhotoIds,
@@ -1026,8 +1278,11 @@ export function WallShell(): JSX.Element {
     onStatsChange: setWallStats,
     camera,
     onCameraChange: setCamera,
-    onPhotoOpen: handlePhotoOpen,
+    onPhotoOpen: flagMode && canCurate ? toggleFlag : handlePhotoOpen,
     isModalOpen: focusedPhoto.photo !== null,
+    keepHoverPop: focusedPhoto.photo !== null && !editingPhoto && pickUpEnabled && !pickUpTaken,
+    liftedTileKeys:
+      focusedPhoto.photo && !editingPhoto && pickUpEnabled ? liftedTileKeys : NO_LIFTED_TILES,
     focusNavigatorRef,
   };
 
@@ -1040,6 +1295,7 @@ export function WallShell(): JSX.Element {
       data-screen={screen.kind}
       data-modal-open={focusedPhoto.photo ? 'true' : 'false'}
       data-controls-open={menuOpen ? 'true' : 'false'}
+      data-flag-mode={flagMode && canCurate ? 'true' : 'false'}
       data-layout-mode={activeLayoutMode}
       data-active-album-area-count={activeAlbumAreaCount}
     >
@@ -1078,7 +1334,10 @@ export function WallShell(): JSX.Element {
       <div className="wall-veil" ref={veilRef} aria-hidden="true" data-testid="wall-veil" />
       <ControlsPanel
         open={menuOpen}
-        onToggleOpen={() => setMenuOpen((v) => !v)}
+        onToggleOpen={() => {
+          setMenuOpen((v) => !v);
+          setCuratorMenuOpen(false);
+        }}
         filters={filters}
         onFiltersChange={handleFiltersChange}
         facets={treeFacets ?? null}
@@ -1088,22 +1347,11 @@ export function WallShell(): JSX.Element {
           onLogin: handleLogin,
           onChoosePin: handleChoosePin,
           onLogout: handleLogout,
-          onSetVipPin: handleSetVipPin,
-          vipPinPending: setVipPin.isPending || clearVipPin.isPending,
           onSetDisplay: handleSetDisplay,
           onToggleDefault: handleToggleDefault,
           onToggleDefaultStarred: handleToggleDefaultStarred,
-          onSetDisplayDefaults: (next) =>
-            setDisplayDefaults.mutate(next, {
-              onError: (err) =>
-                setToast({ message: `Could not save the defaults: ${err.message}`, tone: 'error' }),
-            }),
-          onRescan: handleRescan,
-          previewAsGuest: guestView,
-          onPreviewAsGuestChange: handleGuestPreviewChange,
           pinEntry,
           loginPending: curatorLogin.isPending || choosePin.isPending,
-          rescanPending: rescanLibrary.isPending,
         }}
         share={{ onShare: handleShare, pending: sharePending, url: shareUrl }}
         wall={{
@@ -1118,6 +1366,69 @@ export function WallShell(): JSX.Element {
         errorMessage={controlsError}
       />
 
+      {canCurate && session && (
+        <CuratorPanel
+          open={curatorMenuOpen}
+          onToggleOpen={() => {
+            setCuratorMenuOpen((v) => !v);
+            setMenuOpen(false);
+          }}
+          session={session}
+          onLogout={handleLogout}
+          onSetVipPin={handleSetVipPin}
+          vipPinPending={setVipPin.isPending || clearVipPin.isPending}
+          onRescan={handleRescan}
+          rescanPending={rescanLibrary.isPending}
+          previewAsGuest={guestView}
+          onPreviewAsGuestChange={handleGuestPreviewChange}
+          onSetDisplayDefaults={(next) =>
+            setDisplayDefaults.mutate(next, {
+              onError: (err) =>
+                setToast({ message: `Could not save the defaults: ${err.message}`, tone: 'error' }),
+            })
+          }
+          review={{
+            scope: reviewScope,
+            onScopeChange: (scope) => {
+              setReviewScope(scope);
+              writeStored(REVIEW_SCOPE_STORAGE_KEY, scope);
+            },
+            status: reviewStatus.data ?? null,
+            onScan: () =>
+              reviewScan.mutate(
+                { start: true, filters: reviewFilters },
+                {
+                  onError: (err) =>
+                    setToast({ message: `Could not start the scan: ${err.message}`, tone: 'error' }),
+                },
+              ),
+            onStopScan: () => reviewScan.mutate({ start: false }),
+            scanPending: reviewScan.isPending,
+            onStartReview: handleStartReview,
+            reviewPending: reviewLoading,
+            flagMode,
+            onFlagModeChange: setFlagMode,
+            hideProcessed,
+            onHideProcessedChange: (on) => {
+              setHideProcessed(on);
+              writeStored(HIDE_PROCESSED_STORAGE_KEY, String(on));
+            },
+          }}
+        />
+      )}
+
+      {flagMode && canCurate && (
+        <button
+          type="button"
+          className="guest-preview-badge flag-mode-badge"
+          data-testid="flag-mode-badge"
+          onClick={() => setFlagMode(false)}
+          title="Clicking a photo flags it for review. Click here or press F to stop."
+        >
+          Flag mode: click photos to flag them · Done
+        </button>
+      )}
+
       {focusedPhoto.photo && !editingPhoto && (
         <FocusedPhotoLightbox
           photo={focusedPhoto.photo}
@@ -1128,9 +1439,24 @@ export function WallShell(): JSX.Element {
           curatorStar={curatorStar}
           curatorFeatured={curatorFeatured}
           curatorFrame={curatorFrame}
-          frame={display.lightboxFrames ? resolvePhotoFrame(focusedPhoto.photo, display.randomFrames) : undefined}
+          // A framed wall's photos are always framed in the photo view.
+          frame={
+            display.lightboxFrames || shownSpacing === 'framed'
+              ? {
+                  ...resolvePhotoFrame(focusedPhoto.photo, display.randomFrames),
+                  // Drawn as the wall draws it: a featured photo's hero frame.
+                  kind: featuredPhotoIds.has(focusedPhoto.photo.id) ? 'hero' : 'gallery',
+                }
+              : undefined
+          }
+          pickUp={
+            pickUpEnabled ? pickUp : undefined
+          }
           curatorPrivate={curatorPrivate}
-          sourceAlbum={focusedFromBestOf ? photoAlbumName(focusedPhoto.photo) : undefined}
+          review={curatorReview}
+          sourceAlbum={
+            focusedFromBestOf || reviewQueue ? photoAlbumName(focusedPhoto.photo) : undefined
+          }
           onEdit={handleEditOpen}
           onImageError={handleFocusedImageError}
         />
@@ -1141,6 +1467,7 @@ export function WallShell(): JSX.Element {
           photo={editingPhoto}
           saving={photoEdit.isPending}
           error={editError}
+          autoOnOpen={editAuto ?? undefined}
           onCancel={() => setEditingPhoto(null)}
           onSave={(edit) => runEdit(editingPhoto, isNeutralEdit(edit) ? null : edit)}
           onRevert={() => runEdit(editingPhoto, null)}
@@ -1165,6 +1492,38 @@ export function WallShell(): JSX.Element {
 }
 
 const GUEST_PREVIEW_STORAGE_KEY = 'photo-wall.preview-as-guest';
+const REVIEW_SCOPE_STORAGE_KEY = 'photo-wall.review-scope';
+const HIDE_PROCESSED_STORAGE_KEY = 'photo-wall.hide-processed';
+
+interface ReviewQueueState {
+  photos: PhotoQueryRecord[];
+  /** The photo open in the photo view. */
+  index: number;
+}
+
+function readStored(key: string): string | null {
+  try {
+    return window.localStorage.getItem(key);
+  } catch {
+    return null;
+  }
+}
+
+function writeStored(key: string, value: string): void {
+  try {
+    window.localStorage.setItem(key, value);
+  } catch {
+    // Private mode or storage off: the setting lasts until reload.
+  }
+}
+
+/** Typing in a field: keys are text, not shortcuts. */
+function isTypingTarget(target: EventTarget | null): boolean {
+  return (
+    target instanceof HTMLElement &&
+    (target.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName))
+  );
+}
 
 /** The album's current featured photo, when featuring failed because of it. */
 function featuredConflictPhoto(err: unknown): PhotoQueryRecord | null {
@@ -1211,4 +1570,13 @@ function derivePhotoPageData(
   const errorPage = pages.find((p) => 'error' in p);
   if (errorPage) return errorPage;
   return pages[0];
+}
+
+const NO_LIFTED_TILES: readonly string[] = [];
+
+function prefersReducedMotion(): boolean {
+  return (
+    typeof window.matchMedia === 'function' &&
+    window.matchMedia('(prefers-reduced-motion: reduce)').matches
+  );
 }

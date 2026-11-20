@@ -86,11 +86,26 @@ const FAVORITE_WAIT = 60;
 const POCKET = 2 * Math.min(...WIDTHS);
 /** ...each frame growing by up to this share of its size. */
 const POCKET_GROW = 0.5;
-/** A pocket's repeat may be this much off its photo's shape (the mat takes it up)... */
-const POCKET_MAT = 1.5;
+/**
+ * No frame is ever more than this far off its photo's shape (its height
+ * against the photo's own at that width, either way): its mat takes up a
+ * little, never a lot (Michael, 2026-11-20: "i don't think this should be
+ * possible", of a landscape photo in a tall frame of mat).
+ */
+const MAX_OFF_SHAPE = 1.3;
+/** In the photo hall's bays (no shape limit), a pocket's repeat may be this much off its photo's shape... */
+const HALL_POCKET_MAT = 1.5;
+/** Nodes the backtracking may try per window before it gives up on it: moving repeats only... */
+const RETILE_BUDGET = 1200;
+/** ...and, where that fails, moving the originals too (a wider search, so a tighter budget). */
+const RETILE_ORIGINALS_BUDGET = 400;
+/** Nodes the originals' search may try over the whole wall (biggest bare patches first), so a big wall stays quick. */
+const RETILE_ORIGINALS_TOTAL = 15000;
+/** Windows (cells across) the backtracking works along bare wall in, smallest first. */
+const RETILE_WINDOWS = [10, 14];
 /** ...looking this far through its album for the best fit. */
 const POCKET_LOOKAHEAD = 24;
-/** ...or, for a repeat (filling out the wall, so its mat can take more), this share. */
+/** ...or, for a repeat, this share (both always within MAX_OFF_SHAPE of its photo's shape). */
 const REPEAT_POCKET_GROW = 1.5;
 /** Rounds of repeats making way for holes they box in. */
 const REFILL_ROUNDS = 3;
@@ -305,6 +320,34 @@ function hangSpiral(
     let byWidth = heights.get(photo);
     if (!byWidth) heights.set(photo, (byWidth = []));
     return (byWidth[w] ??= Math.max(MIN_HEIGHT, Math.round(w / framedCellAspect(photo, w * cell, gap))));
+  };
+  // The photo hall's bays (hung within set bounds) fill flush to their
+  // columns as they always have; the framed wall keeps every frame close
+  // to its photo's shape.
+  const maxOffShape = within ? Number.POSITIVE_INFINITY : MAX_OFF_SHAPE;
+  /**
+   * How far a `w` × `h` frame is off its photo's shape (1 is exact), against
+   * the photo's true height at that width, not the floor frames are held
+   * to: a panorama in a small frame is off its shape however short it is.
+   */
+  const offShape = (photo: PhotoQueryRecord, w: number, h: number) => {
+    const natural = w / framedCellAspect(photo, w * cell, gap);
+    return Math.max(h / natural, natural / h);
+  };
+  /** Whether a `w` × `h` frame is close enough to its photo's shape. */
+  const fitsShape = (photo: PhotoQueryRecord, w: number, h: number) =>
+    offShape(photo, w, h) <= maxOffShape + 1e-9;
+  /** Whether a photo fits within the shape limit at any of `widths` (worked out once per photo and set of widths). */
+  const fitsAnywhere = new Map<PhotoQueryRecord, Map<readonly number[], boolean>>();
+  const fitsSomeWidth = (photo: PhotoQueryRecord, widths: readonly number[]) => {
+    let byWidths = fitsAnywhere.get(photo);
+    if (!byWidths) fitsAnywhere.set(photo, (byWidths = new Map()));
+    let fits = byWidths.get(widths);
+    if (fits === undefined) {
+      fits = widths.some((w) => fitsShape(photo, w, Math.min(heightFor(photo, w), capFor(w))));
+      byWidths.set(widths, fits);
+    }
+    return fits;
   };
   /** The most cells tall a frame `w` cells wide may be. */
   const caps: number[] = [];
@@ -780,8 +823,14 @@ function hangSpiral(
             fixedParts['not hung larger'] +
             fixedParts['off its shape on the grid'];
           for (const placement of placements) {
-            fitted = true;
             const { grown, slid } = placement;
+            // Within the shape limit. A repeat that can't be passes; an
+            // original that can't be at any size still hangs (it has to,
+            // once), at the size closest to its shape.
+            if (!fitsShape(photo, grown.w, grown.h) && (repeat || fitsSomeWidth(photo, widths))) {
+              continue;
+            }
+            fitted = true;
             if (!trace && best && placement.cost + fixed >= best.score) continue;
             const parts = { ...placement.parts, ...fixedParts };
             const score = placement.cost + fixed;
@@ -869,6 +918,30 @@ function hangSpiral(
     if (tookDown === 0) break;
     fillPockets();
     closeLeftoverGaps();
+  }
+  // Bare wall the shape limit leaves: backtrack, a window at a time along
+  // it, taking down the repeats in the window and tiling it again exactly;
+  // where that can't be done, the originals in the window too (in the
+  // smallest windows only: a larger one's search runs too long); a window
+  // that can't be tiled is tried again larger.
+  let originalsNodes = 0;
+  for (const span of within ? [] : RETILE_WINDOWS) {
+    let changed = false;
+    for (const window of bareWindows(span)) changed = retileHole(window, false) || changed;
+    if (span === RETILE_WINDOWS[0]) {
+      // Then the originals too, where it's still bare: the biggest bare
+      // patches first, while the wall's budget for it lasts.
+      const still = bareWindows(span)
+        .map((window) => ({ window, bare: bareCellsIn(window) }))
+        .filter(({ bare }) => bare >= FILLER_WIDTH * FILLER_HEIGHT)
+        .sort((a, b) => b.bare - a.bare);
+      for (const { window } of still) {
+        if (originalsNodes >= RETILE_ORIGINALS_TOTAL) break;
+        changed = retileHole(window, true, (spent) => (originalsNodes += spent)) || changed;
+      }
+    }
+    if (bareHoles().length === 0) break;
+    if (!changed && span === RETILE_WINDOWS[RETILE_WINDOWS.length - 1]) break;
   }
   // Last, holes too small for any frame the usual size take a small repeat.
   if (FILLER_WIDTH < SNAP) {
@@ -1191,8 +1264,10 @@ function hangSpiral(
               // the pocket it leaves too narrow for another frame.
               const restW = rect.w - w;
               const restH = rect.h - h;
+              const shape = within ? Math.max(h / natural, natural / h) : offShape(photo, w, h);
+              if (shape > maxOffShape) continue;
               const off =
-                Math.max(h / natural, natural / h) - 1 +
+                shape - 1 +
                 (restW > 0 && restW < SNAP ? 0.6 : 0) +
                 (restH > 0 && restH < MIN_HEIGHT ? 0.6 : 0);
               if (best && off >= best.off) continue;
@@ -1210,12 +1285,251 @@ function hangSpiral(
             }
           }
         }
-        if (!best || best.off > POCKET_MAT) break;
+        if (!best || (within && best.off > HALL_POCKET_MAT)) break;
         const frame = best.frame;
         hang({ ...frame, group, photo: best.photo, repeat: true, large: false, hero: false }, 'repeat');
         mark(frame);
       }
     }
+  }
+
+  /**
+   * Backtracking: the frames wholly inside a window over bare wall come
+   * down (originals and repeats; never a featured photo), and the cells
+   * that frees (their places and the bare wall) are tiled again exactly.
+   * Every original that came down hangs again, once, at one of its usual
+   * sizes; repeats fill the rest. The search takes the first open cell,
+   * tries the originals still to hang there, then repeats, each at the
+   * sizes that fit (closest to the photo's shape first), and backs up from
+   * any choice that leaves cells nothing can fill or too little room for
+   * the originals still waiting. Every frame stays within MAX_OFF_SHAPE of
+   * its photo's shape. Nothing changes unless the whole window is tiled;
+   * true if it was.
+   */
+  function retileHole(hole: Rect, moveOriginals: boolean, spend?: (nodes: number) => void): boolean {
+    const wall = bounds!;
+    const x0 = Math.max(wall.x, hole.x);
+    const y0 = Math.max(wall.y, hole.y);
+    const x1 = Math.min(wall.x + wall.w, hole.x + hole.w);
+    const y1 = Math.min(wall.y + wall.h, hole.y + hole.h);
+    // The frames wholly inside the window come down; frames reaching out of
+    // it, and featured photos, stay.
+    const everything = near({ x: x0, y: y0, w: x1 - x0, h: y1 - y0 });
+    const inWindow = everything.filter(
+      (f) => !f.hero && !f.gone && f.x >= x0 && f.y >= y0 && f.x + f.w <= x1 && f.y + f.h <= y1,
+    );
+    // Originals move only where they border the bare wall: the rest of the
+    // window's originals stay put, which keeps the search small.
+    const winCols = x1 - x0;
+    const bare = new Uint8Array(Math.max(0, winCols * (y1 - y0))).fill(1);
+    for (const f of everything) {
+      for (let y = Math.max(y0, f.y); y < Math.min(y1, f.y + f.h); y += 1) {
+        bare.fill(0, (y - y0) * winCols + Math.max(0, f.x - x0), (y - y0) * winCols + Math.min(winCols, f.x + f.w - x0));
+      }
+    }
+    const bordersBare = (f: Frame) => {
+      for (let y = Math.max(y0, f.y - 1); y < Math.min(y1, f.y + f.h + 1); y += 1) {
+        for (let x = Math.max(x0, f.x - 1); x < Math.min(x1, f.x + f.w + 1); x += 1) {
+          const onRing = x < f.x || x >= f.x + f.w || y < f.y || y >= f.y + f.h;
+          if (onRing && bare[(y - y0) * winCols + (x - x0)]) return true;
+        }
+      }
+      return false;
+    };
+    const around = inWindow.filter((f) => f.repeat || (moveOriginals && bordersBare(f)));
+    if (moveOriginals && !around.some((f) => !f.repeat)) return false;
+    const budget = moveOriginals ? RETILE_ORIGINALS_BUDGET : RETILE_BUDGET;
+    const cols = x1 - x0;
+    const rows = y1 - y0;
+    if (cols <= 0 || rows <= 0) return false;
+    // Open cells: not under any frame that stays.
+    const open = new Uint8Array(cols * rows).fill(1);
+    const leaving = new Set(around);
+    for (const f of near({ x: x0, y: y0, w: cols, h: rows })) {
+      if (leaving.has(f)) continue;
+      for (let y = Math.max(y0, f.y); y < Math.min(y1, f.y + f.h); y += 1) {
+        for (let x = Math.max(x0, f.x); x < Math.min(x1, f.x + f.w); x += 1) open[(y - y0) * cols + (x - x0)] = 0;
+      }
+    }
+    // Every open cell has to be part of some frame, and the smallest is
+    // FILLER_WIDTH × FILLER_HEIGHT: a cell no open block that size covers
+    // can't be, so there's no tiling to look for.
+    const minW = Math.min(FILLER_WIDTH, SNAP);
+    const minH = Math.min(FILLER_HEIGHT, MIN_HEIGHT);
+    const coverable = new Uint8Array(cols * rows);
+    for (let y = 0; y + minH <= rows; y += 1) {
+      for (let x = 0; x + minW <= cols; x += 1) {
+        let clear = true;
+        for (let dy = 0; dy < minH && clear; dy += 1) {
+          for (let dx = 0; dx < minW; dx += 1) {
+            if (!open[(y + dy) * cols + x + dx]) {
+              clear = false;
+              break;
+            }
+          }
+        }
+        if (!clear) continue;
+        for (let dy = 0; dy < minH; dy += 1) coverable.fill(1, (y + dy) * cols + x, (y + dy) * cols + x + minW);
+      }
+    }
+    for (let at = 0; at < open.length; at += 1) if (open[at] && !coverable[at]) return false;
+    // The photos a new frame may show: any not yet hung twice, counting the
+    // repeats coming down as gone.
+    // Only the repeats free a use: every original that came down hangs again.
+    const freed = new Map<PhotoQueryRecord, number>();
+    for (const f of around) if (f.repeat) freed.set(f.photo, (freed.get(f.photo) ?? 0) + 1);
+    const usesNow = (photo: PhotoQueryRecord) => (uses.get(photo) ?? 0) - (freed.get(photo) ?? 0);
+    const { group } = ownerOf(hole.x + hole.w / 2, hole.y + hole.h / 2);
+    // Its own album's photos first (nearest in its repeat order), then others'.
+    const pool = repeatChoices(Math.max(0, group), 400).concat(around.map((f) => f.photo));
+    const shapeOf = (photo: PhotoQueryRecord) => framedCellAspect(photo, CELLS_PER_COLUMN * cell, gap);
+    const byShape = pool.map((photo, rank) => ({ photo, rank, shape: shapeOf(photo) })).sort((a, b) => a.shape - b.shape);
+    const taken = new Map<PhotoQueryRecord, number>();
+    const canShow = (photo: PhotoQueryRecord) => usesNow(photo) + (taken.get(photo) ?? 0) < MAX_USES;
+    /**
+     * The photo whose shape best fits a `w` × `h` frame, or null if none is
+     * close enough: looking only at photos near that shape, and among those
+     * about as close, the one earliest in the album's repeat order.
+     */
+    const photoFor = (w: number, h: number): PhotoQueryRecord | null => {
+      if (h > capFor(w)) return null;
+      const target = w / h;
+      let lo = 0;
+      let hi = byShape.length;
+      while (lo < hi) {
+        const mid = (lo + hi) >> 1;
+        if (byShape[mid]!.shape < target) lo = mid + 1;
+        else hi = mid;
+      }
+      let best: { photo: PhotoQueryRecord; score: number } | null = null;
+      const consider = (i: number) => {
+        const entry = byShape[i]!;
+        if (!canShow(entry.photo)) return;
+        const off = offShape(entry.photo, w, h);
+        if (off > maxOffShape + 1e-9) return;
+        const score = off + entry.rank * 0.0005;
+        if (!best || score < best.score) best = { photo: entry.photo, score };
+      };
+      for (let i = lo; i < byShape.length && byShape[i]!.shape <= target * maxOffShape * 1.05; i += 1) consider(i);
+      for (let i = lo - 1; i >= 0 && byShape[i]!.shape >= target / (maxOffShape * 1.05); i -= 1) consider(i);
+      return (best as { photo: PhotoQueryRecord } | null)?.photo ?? null;
+    };
+    const widths = [...WIDTHS].reverse().concat(FILLER_WIDTH < SNAP ? [FILLER_WIDTH] : []);
+    // The originals that came down, each to hang again once at one of its
+    // usual sizes (closest to its photo's shape first).
+    const required = around
+      .filter((f) => !f.repeat)
+      .map((f) => {
+        const choices = WIDTH_CHOICES[(hangsLarge.has(f.photo.id) ? 2 : 0) + (f.photo.starred ? 1 : 0)]!;
+        const sizes: Array<{ w: number; h: number }> = [];
+        for (const w of choices) {
+          const natural = w / framedCellAspect(f.photo, w * cell, gap);
+          const lo = Math.max(MIN_HEIGHT, Math.ceil(natural / maxOffShape - 1e-9));
+          const hi = Math.min(capFor(w), Math.floor(natural * maxOffShape + 1e-9));
+          const hs: number[] = [];
+          for (let h = lo; h <= hi; h += 1) hs.push(h);
+          for (const h of hs) if (fitsShape(f.photo, w, h)) sizes.push({ w, h });
+        }
+        // Largest first: an original taking more of the room leaves less for repeats.
+        sizes.sort((a, b) => b.w * b.h - a.w * a.h);
+        // An original with no size within the limit keeps the one it had.
+        if (sizes.length === 0) sizes.push({ w: f.w, h: f.h });
+        return { frame: f, sizes, least: Math.min(...sizes.map((size) => size.w * size.h)) };
+      });
+    const hung = new Uint8Array(required.length);
+    let waitingArea = required.reduce((sum, r) => sum + r.least, 0);
+    let openCells = open.reduce((sum, v) => sum + v, 0);
+    const placed: Array<{ rect: Rect; photo: PhotoQueryRecord; original?: Frame }> = [];
+    let nodes = 0;
+    const isClear = (cx: number, cy: number, w: number, h: number) => {
+      if (cx + w > cols || cy + h > rows) return false;
+      for (let y = cy; y < cy + h; y += 1) {
+        for (let x = cx; x < cx + w; x += 1) if (!open[y * cols + x]) return false;
+      }
+      return true;
+    };
+    const fill = (cx: number, cy: number, w: number, h: number, v: 0 | 1) => {
+      for (let y = cy; y < cy + h; y += 1) open.fill(v, y * cols + cx, y * cols + cx + w);
+      openCells += v ? w * h : -w * h;
+    };
+    const solve = (): boolean => {
+      if ((nodes += 1) > budget) return false;
+      const at = open.indexOf(1);
+      if (at < 0) return hung.every(Boolean);
+      // Not enough room left for the originals still to hang.
+      if (openCells < waitingArea) return false;
+      const cx = at % cols;
+      const cy = (at - cx) / cols;
+      // The originals still to hang, first.
+      for (let i = 0; i < required.length; i += 1) {
+        if (hung[i]) continue;
+        const r = required[i]!;
+        for (const { w, h } of r.sizes) {
+          if (!isClear(cx, cy, w, h)) continue;
+          const rect = { x: x0 + cx, y: y0 + cy, w, h };
+          if (overhangsFeatured(rect)) continue;
+          fill(cx, cy, w, h, 0);
+          hung[i] = 1;
+          waitingArea -= r.least;
+          placed.push({ rect, photo: r.frame.photo, original: r.frame });
+          if (solve()) return true;
+          placed.pop();
+          waitingArea += r.least;
+          hung[i] = 0;
+          fill(cx, cy, w, h, 1);
+          if (nodes > budget) return false;
+        }
+      }
+      // How far open cells run right from here.
+      let run = 0;
+      while (cx + run < cols && open[cy * cols + cx + run]) run += 1;
+      for (const w of widths) {
+        if (w > run) continue;
+        for (let h = Math.min(rows - cy, capFor(w)); h >= (w < SNAP ? FILLER_HEIGHT : MIN_HEIGHT); h -= 1) {
+          let clear = true;
+          for (let y = cy; y < cy + h && clear; y += 1) {
+            for (let x = cx; x < cx + w; x += 1) {
+              if (!open[y * cols + x]) {
+                clear = false;
+                break;
+              }
+            }
+          }
+          if (!clear) continue;
+          const rect = { x: x0 + cx, y: y0 + cy, w, h };
+          if (overhangsFeatured(rect)) continue;
+          const photo = photoFor(w, h);
+          if (!photo) continue;
+          fill(cx, cy, w, h, 0);
+          taken.set(photo, (taken.get(photo) ?? 0) + 1);
+          placed.push({ rect, photo });
+          if (solve()) return true;
+          placed.pop();
+          taken.set(photo, taken.get(photo)! - 1);
+          fill(cx, cy, w, h, 1);
+          if (nodes > budget) return false;
+        }
+      }
+      return false;
+    };
+    const solved = solve();
+    spend?.(nodes);
+    if (!solved) return false;
+    for (const f of around) {
+      uses.set(f.photo, (uses.get(f.photo) ?? 1) - 1);
+      f.gone = true;
+      f.w = 0;
+      f.h = 0;
+    }
+    for (const { rect, photo, original } of placed) {
+      if (original) {
+        hang({ ...rect, group: original.group, photo, repeat: false, large: LARGE_WIDTHS.includes(rect.w), hero: false }, 'retile');
+        continue;
+      }
+      const owner = ownerOf(rect.x + rect.w / 2, rect.y + rect.h / 2).group;
+      hang({ ...rect, group: owner >= 0 ? owner : Math.max(0, group), photo, repeat: true, large: false, hero: false }, 'retile');
+    }
+    return true;
   }
 
   /**
@@ -1256,7 +1570,7 @@ function hangSpiral(
           w: across ? path.w + d : path.w,
           h: across ? path.h : path.h + d,
         };
-        if (to.h > capFor(to.w)) continue;
+        if (to.h > capFor(to.w) || !fitsShape(frame.photo, to.w, to.h)) continue;
         // Bare wall it covers, less what trimming leaves bare.
         const gain = d * (across ? path.h : path.w) - (frame.w * frame.h - path.w * path.h);
         if (gain > 0 && (!best || gain > best.gain)) best = { frame, to, gain };
@@ -1294,6 +1608,51 @@ function hangSpiral(
     }
     if (start === from && end === to) return null;
     return across ? { y: start, h: end - start } : { x: start, w: end - start };
+  }
+
+  /** How many cells of a window no frame covers. */
+  function bareCellsIn(window: Rect): number {
+    let bare = window.w * window.h;
+    for (const f of near(window)) {
+      const w = Math.min(window.x + window.w, f.x + f.w) - Math.max(window.x, f.x);
+      const h = Math.min(window.y + window.h, f.y + f.h) - Math.max(window.y, f.y);
+      if (w > 0 && h > 0) bare -= w * h;
+    }
+    return bare;
+  }
+
+  /**
+   * Windows `span` cells across over bare wall: one centered on each bare
+   * cell not already inside a window, so a long strip (along the wall's
+   * edge, say) is worked along a piece at a time.
+   */
+  function bareWindows(span: number): Rect[] {
+    const wall = bounds!;
+    const cols = wall.w;
+    const rows = wall.h;
+    const covered = new Uint8Array(cols * rows);
+    for (const f of frames) {
+      if (f.gone) continue;
+      const fx0 = Math.max(0, f.x - wall.x);
+      const fx1 = Math.min(cols, f.x + f.w - wall.x);
+      for (let y = Math.max(0, f.y - wall.y); y < Math.min(rows, f.y + f.h - wall.y); y += 1) {
+        covered.fill(1, y * cols + fx0, y * cols + fx1);
+      }
+    }
+    const windows: Rect[] = [];
+    for (let at = 0; at < covered.length; at += 1) {
+      if (covered[at]) continue;
+      const x = at % cols;
+      const y = (at - x) / cols;
+      const wx = Math.max(0, Math.min(cols - span, x - Math.floor(span / 2)));
+      const wy = Math.max(0, Math.min(rows - span, y - Math.floor(span / 2)));
+      const w = Math.min(span, cols);
+      const h = Math.min(span, rows);
+      windows.push({ x: wx + wall.x, y: wy + wall.y, w, h });
+      // Count the window's cells as seen.
+      for (let yy = wy; yy < wy + h; yy += 1) covered.fill(1, yy * cols + wx, yy * cols + wx + w);
+    }
+    return windows;
   }
 
   /**
@@ -1389,6 +1748,7 @@ function hangSpiral(
       if (grown.x === frame.x && grown.y === frame.y && grown.w === frame.w && grown.h === frame.h) return;
       // A frame that sits neatly against a featured photo stays neat.
       if (overhangsFeatured(grown) && !overhangsFeatured(frame)) return;
+      if (!fitsShape(frame.photo, grown.w, grown.h)) return;
       Object.assign(frame, grown);
       index(frame, at);
     });
@@ -1412,6 +1772,7 @@ function hangSpiral(
             h: across ? frame.h : frame.h + grow,
           };
           if (overhangsFeatured(to) && !overhangsFeatured(frame)) continue;
+          if (!fitsShape(frame.photo, to.w, to.h)) continue;
           if (side === 'left') frame.x -= grow;
           if (side === 'top') frame.y -= grow;
           if (across) frame.w += grow;

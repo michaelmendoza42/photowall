@@ -7,6 +7,8 @@ import { registerLibraryRoutes } from './routes/library.js';
 import { registerMediaRoutes } from './routes/media.js';
 import { registerPhotoRoutes } from './routes/photos.js';
 import { registerCurationRoutes } from './routes/curation.js';
+import { registerReviewRoutes } from './routes/review.js';
+import { ReviewScanner } from './review/scanner.js';
 import { registerClientStatic } from './services/static-client.js';
 import { DerivativeService } from './media/derivative-service.js';
 import { DerivativeWarmer } from './media/derivative-warmer.js';
@@ -148,6 +150,14 @@ async function main(): Promise<void> {
     derivatives: derivativeService,
     curation: curationService,
   });
+  // Runs only when the curator starts a scan.
+  const reviewScanner = new ReviewScanner({
+    library: libraryService,
+    curation: curationService,
+    derivatives: derivativeService,
+    logger: app.log,
+  });
+  await registerReviewRoutes(app, { curation: curationService, scanner: reviewScanner });
 
   // Pre-generate overview thumbnails in the background so panning hits the
   // cache instead of decoding full-size originals on demand.

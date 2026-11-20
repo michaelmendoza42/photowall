@@ -10,7 +10,7 @@ import {
   orderCorners,
   quadVanishingPoints,
   type Point,
-} from '../../../../../shared/api/editWarp.js';
+} from '../api/editWarp.js';
 
 type Line = [number, number, number];
 

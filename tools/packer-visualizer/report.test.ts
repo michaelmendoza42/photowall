@@ -114,7 +114,7 @@ it('reports how well the framed wall is hung', async () => {
       scores.push(score);
       const f = (v: number | null, d = 1) => (v === null ? '  —' : v.toFixed(d).padStart(5));
       rows.push(
-        `${`${name}@${vw}`.padEnd(26)} score ${f(score)} | vert ${f(m.longestVertical)} horiz ${f(m.longestHorizontal)} over2.5/100 ${f(m.seamsOverLimit)} | fav near ${f(m.favoriteMedianRank, 2)} far ${f(m.favoriteWorstRank, 2)} size ${f(m.favoriteAreaRatio, 2)} | mismatch ${f(m.shapeMismatch, 2)} repeats ${String(m.repeats).padStart(3)} | hole ${f(m.largestHole, 2)} holes/100 ${f(m.holes)} | ${ms.toFixed(0).padStart(5)} ms`,
+        `${`${name}@${vw}`.padEnd(26)} score ${f(score)} | vert ${f(m.longestVertical)} horiz ${f(m.longestHorizontal)} over2.5/100 ${f(m.seamsOverLimit)} | fav near ${f(m.favoriteMedianRank, 2)} far ${f(m.favoriteWorstRank, 2)} size ${f(m.favoriteAreaRatio, 2)} | mismatch ${f(m.shapeMismatch, 2)} worst ${f(m.worstShape, 2)} bad/100 ${f(m.badShapes)} repeats ${String(m.repeats).padStart(3)} | hole ${f(m.largestHole, 2)} holes/100 ${f(m.holes)} | ${ms.toFixed(0).padStart(5)} ms`,
       );
     }
   }

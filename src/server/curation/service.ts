@@ -14,6 +14,7 @@ import type { LibraryService } from '../snapshots/library-service.js';
 import type { PhotoRecord } from '../scanner/types.js';
 import type { PersistedSnapshot } from '../snapshots/schema.js';
 import { isNeutralEdit, normalizeEdit, type PhotoEdit } from '../../shared/api/edits.js';
+import { reviewState, type PhotoReviewState } from '../../shared/api/review.js';
 import {
   appendEditLog,
   readEdits,
@@ -42,6 +43,9 @@ import {
   readPhotoFlag,
   readPhotoFrames,
   writePhotoFrames,
+  readReviewScan,
+  writeReviewScan,
+  type StoredReviewMeasures,
   photoFlagFile,
   writePhotoFlag,
   type PhotoFlag,
@@ -53,7 +57,7 @@ import {
 export const CURATOR_COOKIE = 'photo_wall_curator';
 /** Marks an authorized guest's browser; valid until the VIP PIN changes. */
 export const VIP_COOKIE = 'photo_wall_vip';
-const PHOTO_FLAGS: readonly PhotoFlag[] = ['starred', 'private', 'featured'];
+const PHOTO_FLAGS: readonly PhotoFlag[] = ['starred', 'private', 'featured', 'reviewed', 'flagged'];
 /** How often, at most, a request checks albums.json for changes from another server. */
 const SETTINGS_CHECK_MS = 1000;
 const SESSION_MAX_AGE_S = 60 * 60 * 24 * 365;
@@ -112,12 +116,19 @@ export class CurationService {
     starred: new Set(),
     private: new Set(),
     featured: new Set(),
+    reviewed: new Set(),
+    flagged: new Set(),
   };
   private flagMtimes: Record<PhotoFlag, number | null> = {
     starred: null,
     private: null,
     featured: null,
+    reviewed: null,
+    flagged: null,
   };
+  /** What the review scan measured, by path. */
+  private reviewMeasures = new Map<string, StoredReviewMeasures>();
+  private reviewMeasuresMtimeMs: number | null = null;
   /** The frame and mat the curator picked for a photo, by path. */
   private photoFrames = new Map<string, PhotoFrame>();
   private photoFramesMtimeMs: number | null = null;
@@ -130,6 +141,7 @@ export class CurationService {
     await this.reloadEdits();
     for (const flag of PHOTO_FLAGS) await this.reloadFlag(flag);
     await this.reloadPhotoFrames();
+    await this.reloadReviewMeasures();
     this.secret = await readOrCreateSessionSecret(this.paths);
     this.pinHash = await readPinHash(this.paths);
     await this.reloadVipPin();
@@ -162,6 +174,9 @@ export class CurationService {
     }
     if ((await statMtime(this.getPaths().vipPinFile)) !== this.vipPinMtimeMs) {
       await this.reloadVipPin();
+    }
+    if ((await statMtime(this.getPaths().reviewScanFile)) !== this.reviewMeasuresMtimeMs) {
+      await this.reloadReviewMeasures();
     }
   }
 
@@ -325,6 +340,7 @@ export class CurationService {
       privatePaths: this.flags.private,
       featuredPaths: this.flags.featured,
       photoFrames: this.photoFrames,
+      reviewFor: (photo) => this.reviewOf(photo),
     });
     // One snapshot at a time; settings changes clear the cache.
     if (this.catalogCache.size > 4) this.catalogCache.clear();
@@ -543,6 +559,93 @@ export class CurationService {
     this.catalogCache.clear();
   }
 
+  /**
+   * The curator has dealt with a photo: edited, made private, starred,
+   * featured or hidden it, or marked it processed in review.
+   */
+  isProcessed(photo: PhotoRecord): boolean {
+    const key = photo.relativePath;
+    return (
+      this.edits.has(key) ||
+      this.flags.reviewed.has(key) ||
+      this.flags.private.has(key) ||
+      this.flags.starred.has(key) ||
+      this.flags.featured.has(key) ||
+      isInHiddenFolder(photo.directoryPath)
+    );
+  }
+
+  /** Review flags and processed state, or undefined when there is nothing to say. */
+  reviewOf(photo: PhotoRecord): PhotoReviewState | undefined {
+    const stored = this.reviewMeasures.get(photo.relativePath);
+    const state = reviewState({
+      measures: stored?.source === sourceOf(photo) ? stored : undefined,
+      manual: this.flags.flagged.has(photo.relativePath),
+      processed: this.isProcessed(photo),
+    });
+    return state.processed || state.flags.length > 0 ? state : undefined;
+  }
+
+  /** Measured by the current detector, on the file as it is now. */
+  isMeasured(photo: PhotoRecord, detector: number): boolean {
+    const stored = this.reviewMeasures.get(photo.relativePath);
+    return stored !== undefined && stored.source === sourceOf(photo) && stored.detector === detector;
+  }
+
+  /** Store what the review scan measured, merged into what is already saved. */
+  saveReviewMeasures(entries: readonly [string, StoredReviewMeasures][]): Promise<void> {
+    return this.serialize(async () => {
+      await this.reloadReviewMeasures();
+      for (const [key, measures] of entries) this.reviewMeasures.set(key, measures);
+      await writeReviewScan(this.getPaths(), this.reviewMeasures);
+      this.reviewMeasuresMtimeMs = await statMtime(this.getPaths().reviewScanFile);
+      this.catalogCache.clear();
+    });
+  }
+
+  /**
+   * Mark a photo processed, or not. Marking it processed also clears a
+   * hand flag: the curator has had the look they flagged it for.
+   */
+  setProcessed(photoId: string, processed: boolean): Promise<PhotoRecord> {
+    return this.serialize(async () => {
+      await this.reloadFlag('reviewed');
+      await this.reloadFlag('flagged');
+      const photo = this.requirePhoto(photoId);
+      const key = photo.relativePath;
+      if (processed) {
+        if (!this.flags.reviewed.has(key)) {
+          this.flags.reviewed.add(key);
+          await this.saveFlag('reviewed');
+        }
+        if (this.flags.flagged.delete(key)) await this.saveFlag('flagged');
+      } else if (this.flags.reviewed.delete(key)) {
+        await this.saveFlag('reviewed');
+      }
+      return photo;
+    });
+  }
+
+  /** Inside `serialize`: move a photo's measures to its new path. */
+  private async saveReviewMeasuresUnserialized(
+    from: string,
+    to: string,
+    measures: StoredReviewMeasures,
+  ): Promise<void> {
+    await this.reloadReviewMeasures();
+    this.reviewMeasures.delete(from);
+    this.reviewMeasures.set(to, measures);
+    await writeReviewScan(this.getPaths(), this.reviewMeasures);
+    this.reviewMeasuresMtimeMs = await statMtime(this.getPaths().reviewScanFile);
+  }
+
+  private async reloadReviewMeasures(): Promise<void> {
+    const paths = this.getPaths();
+    this.reviewMeasuresMtimeMs = await statMtime(paths.reviewScanFile);
+    this.reviewMeasures = await readReviewScan(paths);
+    this.catalogCache.clear();
+  }
+
   hidePhoto(photoId: string): Promise<{ snapshot: PersistedSnapshot; photo: EditedPhotoRecord }> {
     return this.serialize(async () => {
       const photo = this.requireWritablePhoto(photoId);
@@ -601,6 +704,11 @@ export class CurationService {
         if (flag !== 'featured') this.flags[flag].add(movedPhoto.relativePath);
         await this.saveFlag(flag);
       }
+    }
+    // So do its review measures (the file is the same).
+    const measures = this.reviewMeasures.get(photo.relativePath);
+    if (measures && movedPhoto.relativePath !== photo.relativePath) {
+      await this.saveReviewMeasuresUnserialized(photo.relativePath, movedPhoto.relativePath, measures);
     }
     // Its frame follows it too.
     await this.reloadPhotoFrames();
@@ -684,6 +792,11 @@ export class CurationService {
 }
 
 export { PhotoMoveError };
+
+/** A photo file's fingerprint: measures taken on another version don't count. */
+function sourceOf(photo: PhotoRecord): string {
+  return `${photo.mtimeMs}:${photo.fileSize}`;
+}
 
 /** The folder of a root-relative photo path ('' at the library root). */
 function folderOf(relativePath: string): string {

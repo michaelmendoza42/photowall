@@ -32,7 +32,14 @@ import {
   setPhotoFeatured,
   setPhotoFrame,
   setDisplayDefaults,
+  fetchReviewStatus,
+  setPhotoFlagged,
+  setPhotoProcessed,
+  startReviewScan,
+  stopReviewScan,
 } from '../api/curation.js';
+import type { ResolvedPhotoFilters } from '../../../shared/api/photos.js';
+import type { ReviewStatusResponse } from '../../../shared/api/review.js';
 import type { PhotoEdit } from '../../../shared/api/edits.js';
 import { queryKeys } from './queryKeys.js';
 
@@ -57,6 +64,8 @@ export function useAlbumCuration(enabled: boolean): UseQueryResult<AlbumCuration
 function refreshWall(qc: QueryClient): void {
   void qc.invalidateQueries({ queryKey: ['photos'] });
   void qc.invalidateQueries({ queryKey: queryKeys.libraryFacets });
+  // Starring, editing and the rest can process a photo.
+  void qc.invalidateQueries({ queryKey: queryKeys.reviewStatus });
 }
 
 export function useCuratorLogin() {
@@ -228,5 +237,39 @@ export function useRescanLibrary() {
   return useMutation({
     mutationFn: () => rescanLibrary(),
     onSuccess: () => void qc.invalidateQueries({ queryKey: queryKeys.libraryStatus }),
+  });
+}
+
+/** The review scan's progress and queue counts; polls while a scan runs. */
+export function useReviewStatus(
+  enabled: boolean,
+  filters: ResolvedPhotoFilters | null,
+): UseQueryResult<ReviewStatusResponse> {
+  return useQuery({
+    queryKey: [...queryKeys.reviewStatus, filters],
+    queryFn: ({ signal }) => fetchReviewStatus(filters, signal),
+    enabled,
+    refetchInterval: (query) => (query.state.data?.scan.running ? 1500 : false),
+  });
+}
+
+export function useReviewScan() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (input: { start: true; filters: ResolvedPhotoFilters | null } | { start: false }) =>
+      input.start ? startReviewScan(input.filters) : stopReviewScan(),
+    onSuccess: () => void qc.invalidateQueries({ queryKey: queryKeys.reviewStatus }),
+  });
+}
+
+/** Mark a photo processed (clearing a hand flag), or flag it by hand. */
+export function useReviewMark() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (input: { photoId: string; processed: boolean } | { photoId: string; flagged: boolean }) =>
+      'processed' in input
+        ? setPhotoProcessed(input.photoId, input.processed)
+        : setPhotoFlagged(input.photoId, input.flagged),
+    onSuccess: () => refreshWall(qc),
   });
 }

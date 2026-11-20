@@ -3,7 +3,7 @@
 # image tag, port (8093) and data folder (./.photo-wall-data-local).
 #
 # Production is the Portainer stack `photo-wall` (see deploy/compose.portainer.yaml),
-# deployed only by pushing `main` from mmdebian. Never run a Compose file as
+# deployed only by pushing `main` from the host. Never run a Compose file as
 # project `photo-wall`.
 #
 # Configure host paths via .env (copy .env.example -> .env):
@@ -14,7 +14,7 @@
 #
 # The data folder is separate from the native dev server's because the
 # snapshot and library-root override record the library path each server sees
-# (/photos here, /mnt/... natively). Curation is shared with dev on purpose.
+# (/photos here, the host path natively). Curation is shared with dev on purpose.
 #
 # Bring up: mkdir -p .photo-wall-data-local   # so it's owned by you, not root
 #           docker compose up -d --build

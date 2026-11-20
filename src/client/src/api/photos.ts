@@ -32,6 +32,7 @@ export function buildPhotosQueryParams(
     params.append('exclude', folder);
   }
   if (input.filters.starred) params.set('starred', '1');
+  if (input.filters.unprocessed) params.set('unprocessed', '1');
   return params;
 }
 

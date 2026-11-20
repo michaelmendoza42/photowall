@@ -66,3 +66,19 @@ describe('computeHoverCursorPan', () => {
     ).toEqual({ dx: 600 - 700, dy: 250 - 200 });
   });
 });
+
+describe("framed hover pop", () => {
+	it("grows at least by the minimum a framed lift needs", () => {
+		const pop = computeHoverPopRect({
+			tile: { left: 0, top: 0, width: 600, height: 400 },
+			viewport: { width: 1000, height: 800 },
+			minScale: 1.25,
+		});
+		expect(pop.width).toBeCloseTo(750);
+		const unframed = computeHoverPopRect({
+			tile: { left: 0, top: 0, width: 600, height: 400 },
+			viewport: { width: 1000, height: 800 },
+		});
+		expect(unframed.width).toBeLessThan(pop.width);
+	});
+});

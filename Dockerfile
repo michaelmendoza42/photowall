@@ -43,6 +43,8 @@ ENV NODE_ENV=production \
 COPY --from=build /app/package.json ./package.json
 COPY --from=build /app/node_modules ./node_modules
 COPY --from=build /app/dist ./dist
+# The review scan's face detector model.
+COPY models ./models
 
 VOLUME ["/photos", "/data", "/curation"]
 EXPOSE 3001

@@ -5,6 +5,7 @@
 
 import type { PhotoQueryRecord } from '../../../../shared/api/photos.js';
 import type { PackedTile } from './packer.js';
+import { framedCellAspect } from './wallSpacing.js';
 
 /** A straight gap between frames: vertical (at an x) or horizontal (at a y). */
 export interface Seam {
@@ -32,6 +33,14 @@ export interface WallMetrics {
   favoriteAreaRatio: number | null;
   /** Share of frames whose shape is more than 30% off their photo's. */
   shapeMismatch: number;
+  /**
+   * The frame furthest off its photo's shape, as a ratio of at least 1: the
+   * frame against the photo framed with an even band (moulding and mat), so
+   * a properly framed photo is 1 and only extra mat counts.
+   */
+  worstShape: number;
+  /** Frames more than 1.3× off their photo's framed shape (the packer's limit), per 100 frames. */
+  badShapes: number;
   /** The biggest patch of bare wall, in square columns. */
   largestHole: number;
   /** Bare-wall patches bigger than a fifth of a square column, per 100 photos. */
@@ -123,13 +132,15 @@ export function measureWall(
   const favorites = others.filter((tile) => byId.get(tile.photoId)?.starred);
   const ordinary = others.filter((tile) => !byId.get(tile.photoId)?.starred);
   const ranks = favorites.map(rank).sort((a, b) => a - b);
-  const mismatched = others.filter((tile) => {
+  const offShape = others.map((tile) => {
     const photo = byId.get(tile.photoId);
-    if (!photo) return false;
-    const a = photo.width / Math.max(1, photo.height);
-    const c = tile.width / Math.max(1, tile.height);
-    return Math.max(a / c, c / a) > 1.3;
-  }).length;
+    if (!photo) return 1;
+    // Tiles are drawn a gap smaller than their cells; framedCellAspect takes the cells.
+    const framed = framedCellAspect(photo, tile.width + options.gap, options.gap);
+    const c = (tile.width + options.gap) / Math.max(1, tile.height + options.gap);
+    return Math.max(framed / c, c / framed);
+  });
+  const mismatched = offShape.filter((ratio) => ratio > 1.3).length;
   const limit = options.seamLimit ?? 2.5;
   const featuredArea = featured.length > 0 ? Math.min(...featured.map(drawn)) : 0;
   return {
@@ -147,6 +158,8 @@ export function measureWall(
         ? median(favorites.map(drawn)) / Math.max(1, median(ordinary.map(drawn)))
         : null,
     shapeMismatch: mismatched / Math.max(1, others.length),
+    worstShape: offShape.length > 0 ? Math.max(...offShape) : 1,
+    badShapes: (100 * offShape.filter((ratio) => ratio > 1.31).length) / Math.max(1, others.length),
     smallestFrame:
       others.length > 0 ? Math.min(...others.map(drawn)) / (options.columnWidth * options.columnWidth) : 0,
     largestVsFeatured:

@@ -81,9 +81,11 @@ export function computeHoverPopRect(input: {
   /** The screen the focused-photo view would fill. */
   viewport?: PreviewSize;
   scale?: number;
+  /** The least it grows (a framed photo's lift needs room to read). */
+  minScale?: number;
 }): PreviewRect {
   const { tile, viewport } = input;
-  let scale = input.scale ?? HOVER_POP_SCALE;
+  let scale = input.scale ?? Math.max(HOVER_POP_SCALE, input.minScale ?? 0);
   if (input.scale === undefined && viewport && tile.width > 0 && tile.height > 0) {
     const focused = computeFocusedPhotoRenderSize({ viewport, photo: tile });
     scale = Math.max(scale, (HOVER_POP_SHARE_OF_FOCUSED * focused.width) / tile.width);

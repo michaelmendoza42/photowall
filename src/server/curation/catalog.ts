@@ -4,6 +4,7 @@ import { buildFolderFacets, buildYearFacets } from '../scanner/walk.js';
 import type { PersistedSnapshot } from '../snapshots/schema.js';
 import type { AlbumSettings } from './storage.js';
 import type { EditedPhotoRecord } from './edits.js';
+import type { PhotoReviewState } from '../../shared/api/review.js';
 
 /** `vip` is an authorized guest: a viewer who also sees private photos. */
 export type CurationRole = 'curator' | 'vip' | 'viewer';
@@ -20,6 +21,8 @@ export type CatalogPhoto = EditedPhotoRecord & {
   private?: boolean;
   featured?: boolean;
   frame?: PhotoFrame;
+  /** Curator-only review flags and processed state. */
+  review?: PhotoReviewState;
 };
 
 export interface Catalog {
@@ -52,6 +55,8 @@ export function buildCatalog(input: {
   featuredPaths?: ReadonlySet<string>;
   /** Frames and mats the curator picked, by path; ignored when curation is off. */
   photoFrames?: ReadonlyMap<string, PhotoFrame>;
+  /** A photo's review state; only the curator's catalog carries it. */
+  reviewFor?: (photo: CatalogPhoto) => PhotoReviewState | undefined;
 }): Catalog {
   const { settings, role } = input;
   const none = new Set<string>();
@@ -88,11 +93,19 @@ export function buildCatalog(input: {
       (seesPrivate || photo.private !== true),
   );
   if (curator) {
+    const reviewFor = input.reviewFor;
+    const reviewed = reviewFor
+      ? all.map((photo) => {
+          const review = reviewFor(photo);
+          return review ? { ...photo, review } : photo;
+        })
+      : all;
+    const reviewedById = new Map(reviewed.map((photo) => [photo.id, photo]));
     return {
-      photos: all,
-      starred,
-      ids: new Set(all.map((photo) => photo.id)),
-      byId: new Map(all.map((photo) => [photo.id, photo])),
+      photos: reviewed,
+      starred: starred.map((photo) => reviewedById.get(photo.id) ?? photo),
+      ids: new Set(reviewedById.keys()),
+      byId: reviewedById,
       folders: input.snapshot.folders,
       years: input.snapshot.years,
     };

@@ -1,17 +1,17 @@
 # The Portainer stack `photo-wall`. Reference copy only: never run this file
 # with `docker compose` (that replaces the production container outside
-# Portainer). Production deploys only when you push `main` from mmdebian: the
+# Portainer). Production deploys only when you push `main` from the host: the
 # hook runs project-admin's portfolio-deploy-sync, which builds the pushed
 # commit and updates this stack. Policy: project-admin docs/standards/app-deployment.md
 # It lives in deploy/ because a Compose file at the repo root with no `name:`
 # would run as project `photo-wall` (the folder name), which is production.
 #
-# Host paths:
-#   library   /mnt/hateno/.../Photography  -> /photos   (writable: the curator can hide photos)
-#   data      /home/michael/docker/photo-wall/data -> /data (prod-only; rebuildable)
+# Host paths (placeholders here; the real ones live in the Portainer stack):
+#   library   the photo library            -> /photos   (writable: the curator can hide photos)
+#   data      a host data folder           -> /data   (prod-only; rebuildable)
 #   curation  the dev checkout's .photo-wall-data/curation -> /curation
 #             (shared with the native dev server on purpose; back it up)
-# Runs as uid 1000 so files it creates in shared folders stay owned by michael.
+# Runs as uid 1000 so files it creates in shared folders stay owned by the host user.
 
 services:
   app:
@@ -31,9 +31,9 @@ services:
     ports:
       - "8092:3001"
     volumes:
-      - /mnt/hateno/Files/users/michael/Projects/Photography:/photos
-      - /home/michael/docker/photo-wall/data:/data
-      - /home/michael/Projects/Code/photo-wall/.photo-wall-data/curation:/curation
+      - /path/to/Photography:/photos
+      - /path/to/photo-wall-data:/data
+      - /path/to/photo-wall/.photo-wall-data/curation:/curation
     healthcheck:
       test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3001/healthz').then(r=>{if(!r.ok)process.exit(1)}).catch(()=>process.exit(1))"]
       interval: 20s
