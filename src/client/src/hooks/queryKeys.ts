@@ -8,8 +8,6 @@ export const queryKeys = {
   libraryFacets: ['library', 'facets'] as const,
   curationSession: ['curation', 'session'] as const,
   curationAlbums: ['curation', 'albums'] as const,
-  // Only the retired playlist files still use this; drop it with them.
-  playlists: ['playlists'] as const,
   photoPage: (filters: PhotosQueryFilters, cursor: string | null) =>
     [
       'photos',
