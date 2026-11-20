@@ -1,4 +1,5 @@
 import { spawn, type ChildProcess } from 'node:child_process';
+import { introSeenState } from './introSeen.js';
 import { promises as fs } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -24,7 +25,7 @@ let libraryRoot = '';
 let dataRoot = '';
 
 test.describe.configure({ mode: 'serial', timeout: 90_000 });
-test.use({ baseURL: BASE_URL });
+test.use({ baseURL: BASE_URL, storageState: introSeenState(BASE_URL) });
 
 test.beforeAll(async () => {
   libraryRoot = await fs.mkdtemp(path.join(os.tmpdir(), 'photo-wall-vip-lib-'));
@@ -84,7 +85,7 @@ test('a guest with the VIP PIN sees private photos until the curator changes it'
   await expect(page.getByTestId('controls-vip-pin-status')).toContainText('VIP PIN is on');
 
   // A guest enters it on /vip and lands on the plain wall, private photo included.
-  const guest = await browser.newContext({ baseURL: BASE_URL });
+  const guest = await browser.newContext({ baseURL: BASE_URL, storageState: introSeenState(BASE_URL) });
   const vip = await guest.newPage();
   await vip.goto('/vip');
   await expect(vip.getByTestId('controls-curator-pin')).toHaveAttribute('placeholder', 'VIP PIN', {
@@ -103,7 +104,7 @@ test('a guest with the VIP PIN sees private photos until the curator changes it'
   expect((await photosIn(vip.request, '2024')).map((p) => p.id)).toContain(album.id);
 
   // A plain guest doesn't see it.
-  const plain = await browser.newContext({ baseURL: BASE_URL });
+  const plain = await browser.newContext({ baseURL: BASE_URL, storageState: introSeenState(BASE_URL) });
   expect((await photosIn(plain.request, '2024')).map((p) => p.id)).not.toContain(album.id);
   await plain.close();
 

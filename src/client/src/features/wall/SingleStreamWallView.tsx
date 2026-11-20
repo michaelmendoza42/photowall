@@ -1,5 +1,6 @@
 import type { RandomFramePool, WallSpacing } from "../../../../shared/api/curation.js";
 import {
+	type MutableRefObject,
 	useCallback,
 	useEffect,
 	useLayoutEffect,
@@ -27,6 +28,8 @@ import {
 import { useCameraGlide } from "./useCameraGlide.js";
 import type { WallFocusNavigator } from "./focusNavigation.js";
 import { PixiWallSurface } from "./PixiWallSurface.js";
+import { wallPixelRatio, type PixiSceneTileInput } from "./pixiScene.js";
+import type { IntroWallSource } from "../intro/introSprites.js";
 import { WallZoomControls } from "./WallZoomControls.js";
 import { useTouchPinchZoom } from "./useTouchPinchZoom.js";
 import {
@@ -74,9 +77,14 @@ const FRONTIER_THRESHOLD_PX = 800;
 
 export interface SingleStreamWallViewProps {
 	photos: readonly PhotoQueryRecord[];
+	/**
+	 * Where the wall publishes itself as it stands, for the 3D walkthroughs
+	 * (see features/intro): a getter that reads its latest layout, camera and
+	 * tile decorations.
+	 */
+	walkSourceRef?: MutableRefObject<(() => IntroWallSource | null) | null>;
 	/** Changes when the viewer picks different albums; the wall then reopens on its center. */
 	selectionKey?: string;
-	worldWidth: number;
 	hasNextPage: boolean;
 	isFetchingNextPage: boolean;
 	onLoadMore: () => void;
@@ -133,7 +141,6 @@ export function SingleStreamWallView(
 ): JSX.Element {
 	const {
 		photos,
-		worldWidth: referenceWidth,
 		hasNextPage,
 		isFetchingNextPage,
 		onLoadMore,
@@ -152,6 +159,7 @@ export function SingleStreamWallView(
 		featuredPhotoIds,
 		spacing = "none",
 		randomFrames = "standard",
+		walkSourceRef,
 	} = props;
 
 	const containerRef = useRef<HTMLDivElement | null>(null);
@@ -316,7 +324,6 @@ export function SingleStreamWallView(
 
 	const packedLayout = useRadialWallLayout({
 		photos,
-		referenceWidth,
 		featuredPhotoIds,
 		viewport: viewportSize,
 		spacing,
@@ -324,6 +331,18 @@ export function SingleStreamWallView(
 	const tileFrames = useTileFrames(packedLayout, photos, photosById, randomFrames);
 	/** Hung tiles cast a shadow about half a gap wide. */
 	const shadowBlur = packedLayout.gap > 0 ? packedLayout.gap * 0.45 : undefined;
+	/** What the wall adds to each tile it draws: shared with the walk-in intro so both draw alike. */
+	const decorateTile = useCallback(
+		(tile: PixiSceneTileInput): PixiSceneTileInput => ({
+			...tile,
+			sourceMtimeMs: photosById.get(tile.photoId)?.mtimeMs,
+			sourceEditVersion: photosById.get(tile.photoId)?.editVersion,
+			featured: packedLayout.featuredPhotoIds.has(tile.photoId),
+			frame: tileFrames.get(tile.photoId),
+			...(shadowBlur ? { shadow: shadowBlur } : {}),
+		}),
+		[photosById, packedLayout.featuredPhotoIds, tileFrames, shadowBlur],
+	);
 	// The world is sized to the photos; the viewport only sets tile size.
 	const worldWidth = packedLayout.worldWidth;
 	useCenterCameraOnLayout({
@@ -377,6 +396,35 @@ export function SingleStreamWallView(
 			overscan,
 		],
 	);
+
+	// The wall as it stands, for the 3D walkthroughs.
+	const walkSource: IntroWallSource = {
+		selectionKey,
+		packed: sceneModel.packed,
+		worldWidth,
+		camera,
+		zoom,
+		viewport: viewportSize,
+		overscan,
+		pixelRatio: wallPixelRatio(),
+		decorate: decorateTile,
+		...(mediaSourceResolver ? { mediaSourceResolver } : {}),
+		// Not clamped to the zoom range: it has to match the 3D step back exactly.
+		zoomAtCenter: (nextZoom: number) => {
+			const rect = containerRef.current?.getBoundingClientRect();
+			applyZoom(nextZoom, { x: (rect?.width ?? 0) / 2, y: (rect?.height ?? 0) / 2 });
+		},
+	};
+	const latestWalkSource = useRef(walkSource);
+	latestWalkSource.current = walkSource;
+	useEffect(() => {
+		if (!walkSourceRef) return undefined;
+		const read = () => latestWalkSource.current;
+		walkSourceRef.current = read;
+		return () => {
+			if (walkSourceRef.current === read) walkSourceRef.current = null;
+		};
+	}, [walkSourceRef]);
 
 	const renderPlan = useMemo(() => {
 		const visiblePhotoIds = sceneModel.renderedRows.flatMap((row) =>
@@ -781,14 +829,7 @@ export function SingleStreamWallView(
 				</div>
 			)}
 			<PixiWallSurface
-				tiles={sceneModel.pixiTiles.map((tile) => ({
-					...tile,
-					sourceMtimeMs: photosById.get(tile.photoId)?.mtimeMs,
-					sourceEditVersion: photosById.get(tile.photoId)?.editVersion,
-					featured: packedLayout.featuredPhotoIds.has(tile.photoId),
-					frame: tileFrames.get(tile.photoId),
-					...(shadowBlur ? { shadow: shadowBlur } : {}),
-				}))}
+				tiles={sceneModel.pixiTiles.map(decorateTile)}
 				viewportWidth={viewportSize.width}
 				viewportHeight={viewportSize.height}
 				worldWidth={worldWidth}

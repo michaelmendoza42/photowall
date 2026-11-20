@@ -1,5 +1,6 @@
 import type { RandomFramePool, WallSpacing } from "../../../../shared/api/curation.js";
 import {
+	type MutableRefObject,
 	useCallback,
 	useEffect,
 	useLayoutEffect,
@@ -33,7 +34,8 @@ import {
 import { WallHoverPopLayer } from "./WallHoverPop.js";
 import { useHoverCursorPan } from "./useHoverCursorPan.js";
 import { PixiWallSurface } from "./PixiWallSurface.js";
-import { wallTileZOrder } from "./pixiScene.js";
+import { wallPixelRatio, wallTileZOrder, type PixiSceneTileInput } from "./pixiScene.js";
+import type { IntroWallSource } from "../intro/introSprites.js";
 import { WallZoomControls } from "./WallZoomControls.js";
 import { useTouchPinchZoom } from "./useTouchPinchZoom.js";
 import {
@@ -111,9 +113,14 @@ export const INITIAL_DRAG_STATE: WallDragState = {
 
 export interface WallCanvasProps {
 	photos: readonly PhotoQueryRecord[];
+	/**
+	 * Where the wall publishes itself as it stands, for the 3D walkthroughs
+	 * (see features/intro): a getter that reads its latest layout, camera and
+	 * tile decorations.
+	 */
+	walkSourceRef?: MutableRefObject<(() => IntroWallSource | null) | null>;
 	/** Changes when the viewer picks different albums; the wall then reopens on its center. */
 	selectionKey?: string;
-	worldWidth: number;
 	hasNextPage: boolean;
 	isFetchingNextPage: boolean;
 	onLoadMore: () => void;
@@ -197,12 +204,12 @@ interface HoverPreviewState {
 export function WallCanvas(props: WallCanvasProps): JSX.Element {
 	const {
 		photos,
-		worldWidth: referenceWidth,
 		hasNextPage,
 		isFetchingNextPage,
 		onLoadMore,
 		groupedFoundation = null,
 		overscan = DEFAULT_OVERSCAN,
+		walkSourceRef,
 		onStatsChange,
 		camera,
 		onCameraChange,
@@ -430,7 +437,6 @@ export function WallCanvas(props: WallCanvasProps): JSX.Element {
 	const packed = useRadialWallLayout({
 		photos,
 		groupedFoundation,
-		referenceWidth,
 		featuredPhotoIds,
 		viewport: viewportSize,
 		spacing,
@@ -1101,28 +1107,67 @@ export function WallCanvas(props: WallCanvasProps): JSX.Element {
 		],
 	);
 
+	/** What the wall adds to each tile it draws: shared with the walk-in intro so both draw alike. */
+	const decorateTile = useCallback(
+		(tile: PixiSceneTileInput): PixiSceneTileInput => ({
+			...tile,
+			sourceMtimeMs: photosById.get(tile.photoId)?.mtimeMs,
+			sourceEditVersion: photosById.get(tile.photoId)?.editVersion,
+			featured: packed.featuredPhotoIds.has(tile.photoId),
+			frame: tileFrames.get(tile.photoId),
+			...(shadowBlur ? { shadow: shadowBlur } : {}),
+		}),
+		[photosById, packed.featuredPhotoIds, tileFrames, shadowBlur],
+	);
+
+	// The wall as it stands, for the 3D walkthroughs.
+	const walkSource: IntroWallSource = {
+		selectionKey,
+		packed: packed,
+		worldWidth,
+		camera,
+		zoom,
+		viewport: viewportSize,
+		overscan,
+		pixelRatio: wallPixelRatio(),
+		decorate: decorateTile,
+		...(mediaSourceResolver ? { mediaSourceResolver } : {}),
+		// Not clamped to the zoom range: it has to match the 3D step back exactly.
+		zoomAtCenter: (nextZoom: number) => {
+			const rect = containerRef.current?.getBoundingClientRect();
+			applyZoom(nextZoom, { x: (rect?.width ?? 0) / 2, y: (rect?.height ?? 0) / 2 });
+		},
+	};
+	const latestWalkSource = useRef(walkSource);
+	latestWalkSource.current = walkSource;
+	useEffect(() => {
+		if (!walkSourceRef) return undefined;
+		const read = () => latestWalkSource.current;
+		walkSourceRef.current = read;
+		return () => {
+			if (walkSourceRef.current === read) walkSourceRef.current = null;
+		};
+	}, [walkSourceRef]);
+
 	const pixiTiles = useMemo(
 		() =>
 			renderPlan.renderedRows.flatMap((row, rowIndex) =>
-				row.tiles.map((tile, tileIndex) => ({
-					key: tile.key,
-					zOrder: wallTileZOrder(rowIndex, tile.layer, tileIndex),
-					rowOffsetTop: row.offsetTop,
-					x: tile.x,
-					y: tile.y,
-					width: tile.width,
-					height: tile.height,
-					photoId: tile.photoId,
-					sourceWidth: tile.sourceWidth,
-					sourceHeight: tile.sourceHeight,
-					sourceMtimeMs: photosById.get(tile.photoId)?.mtimeMs,
-					sourceEditVersion: photosById.get(tile.photoId)?.editVersion,
-					featured: packed.featuredPhotoIds.has(tile.photoId),
-					frame: tileFrames.get(tile.photoId),
-					...(shadowBlur ? { shadow: shadowBlur } : {}),
-				})),
+				row.tiles.map((tile, tileIndex) =>
+					decorateTile({
+						key: tile.key,
+						zOrder: wallTileZOrder(rowIndex, tile.layer, tileIndex),
+						rowOffsetTop: row.offsetTop,
+						x: tile.x,
+						y: tile.y,
+						width: tile.width,
+						height: tile.height,
+						photoId: tile.photoId,
+						sourceWidth: tile.sourceWidth,
+						sourceHeight: tile.sourceHeight,
+					}),
+				),
 			),
-		[photosById, renderPlan.renderedRows, packed.featuredPhotoIds, tileFrames, shadowBlur],
+		[renderPlan.renderedRows, decorateTile],
 	);
 
 	return (

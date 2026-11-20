@@ -21,28 +21,38 @@ import {
   type RadialWallLayout,
 } from './radialWall.js';
 import {
+  computeWorldWidth,
   DEFAULT_MAX_ROW_HEIGHT,
   DEFAULT_MOSAIC_COLUMN_FACTORS,
-  WORLD_WIDTH_MIN,
+  REFERENCE_VIEWPORT,
+  REFERENCE_WORLD_WIDTH,
 } from './worldWidth.js';
 
 /**
- * Tile size follows the viewport-based reference width; rounding it up to
- * a step keeps small window resizes from re-laying out the whole wall
- * (and never makes tiles smaller than the viewport calls for).
+ * The box featured photos are laid out to fill: square, so a portrait
+ * featured photo hangs as large as the same photo turned landscape, and
+ * every other photo's size cap (relative to it) doesn't depend on which
+ * way it faces. Its side is a 3:2 landscape's long side when it fills 90%
+ * of the reference window's height; the window it's shown in only sets
+ * the scale (see `fitScale`).
  */
-const REFERENCE_WIDTH_STEP_PX = 50;
-/** Step the hero tile's viewport box is rounded down to. */
-const FEATURED_BOX_STEP_PX = 25;
+const FEATURED_LONG_SIDE = REFERENCE_VIEWPORT.height * FEATURED_VIEWPORT_SHARE * 1.5;
+export const REFERENCE_FEATURED_BOX = { width: FEATURED_LONG_SIDE, height: FEATURED_LONG_SIDE };
+/** Scales are rounded to this, so a window resized by a pixel doesn't re-scale the wall. */
+const SCALE_STEP = 0.001;
 
 /**
  * The wall's radial layout. Grouped views keep their albums as groups;
  * otherwise photos group by folder.
+ *
+ * It's laid out for the reference window, never the real one, so photos
+ * keep their sizes relative to each other on every screen; then it's
+ * scaled to fit the real window (see `fitWallLayout`). Zoom is relative
+ * to that fit, so its limits follow the window too.
  */
 export function useRadialWallLayout(input: {
   photos: readonly PhotoQueryRecord[];
   groupedFoundation?: GroupedWallFoundation | null;
-  referenceWidth: number;
   /** Featured photos that may be drawn as their group's hero tile. */
   featuredPhotoIds?: ReadonlySet<string>;
   /** The wall's on-screen size; hero tiles fill 90% of it at the default zoom. */
@@ -50,36 +60,101 @@ export function useRadialWallLayout(input: {
   /** Edge to edge, spaced apart, or spaced apart in frames. */
   spacing?: WallSpacing;
 }): WallLayout {
-  const {
-    photos,
-    groupedFoundation = null,
-    referenceWidth,
-    featuredPhotoIds,
-    viewport,
-    spacing = 'none',
-  } = input;
-  // Rounded so small window resizes don't re-lay out the whole wall.
-  const boxWidth = roundBox((viewport?.width ?? 0) * FEATURED_VIEWPORT_SHARE);
-  const boxHeight = roundBox((viewport?.height ?? 0) * FEATURED_VIEWPORT_SHARE);
-  const roundedWidth = Math.max(
-    WORLD_WIDTH_MIN,
-    Math.ceil(referenceWidth / REFERENCE_WIDTH_STEP_PX) * REFERENCE_WIDTH_STEP_PX,
-  );
-  // Until the wall knows its size, lay out nothing: a layout without its
-  // hero tiles would open the wall on the wrong center.
-  const sizeUnknown = viewport !== undefined && (viewport.width <= 0 || viewport.height <= 0);
-  return useMemo(
+  const { photos, groupedFoundation = null, featuredPhotoIds, viewport, spacing = 'none' } = input;
+  const reference = useMemo(
     () =>
       buildWallLayout({
         photos,
         groupedFoundation,
-        referenceWidth: roundedWidth,
+        referenceWidth: REFERENCE_WORLD_WIDTH,
         featuredPhotoIds,
-        featuredBox: sizeUnknown ? null : { width: boxWidth, height: boxHeight },
+        featuredBox: REFERENCE_FEATURED_BOX,
         spacing,
       }),
-    [photos, groupedFoundation, roundedWidth, featuredPhotoIds, boxWidth, boxHeight, sizeUnknown, spacing],
+    [photos, groupedFoundation, featuredPhotoIds, spacing],
   );
+  const width = viewport?.width ?? REFERENCE_VIEWPORT.width;
+  const height = viewport?.height ?? REFERENCE_VIEWPORT.height;
+  // Until the wall knows its size, lay out nothing: a wall at the wrong
+  // scale would open on the wrong center.
+  const scale = width > 0 && height > 0 ? fitScale(reference, { width, height }) : 0;
+  return useMemo(() => scaleWallLayout(reference, scale), [reference, scale]);
+}
+
+/**
+ * How much a layout made for the reference window is scaled to fit a
+ * window: the featured photo the wall opens on fills 90% of it; without
+ * one, tiles scale with the window's width as they always have.
+ */
+export function fitScale(layout: RadialWallLayout, viewport: { width: number; height: number }): number {
+  const hero = openingFeaturedTile(layout);
+  const raw = hero
+    ? Math.min(
+        (viewport.width * FEATURED_VIEWPORT_SHARE) / hero.width,
+        (viewport.height * FEATURED_VIEWPORT_SHARE) / hero.height,
+      )
+    : computeWorldWidth(viewport.width) / REFERENCE_WORLD_WIDTH;
+  return Math.max(SCALE_STEP, Math.round(raw / SCALE_STEP) * SCALE_STEP);
+}
+
+/** The featured photo's tile nearest the middle of the wall, where it opens. */
+function openingFeaturedTile(layout: RadialWallLayout): { width: number; height: number } | null {
+  if (layout.featuredPhotoIds.size === 0) return null;
+  const middle = { x: layout.worldWidth / 2, y: layout.contentHeight / 2 };
+  let nearest: { width: number; height: number; distance: number } | null = null;
+  for (const row of layout.rows) {
+    for (const tile of row.tiles) {
+      if (tile.duplicate || !layout.featuredPhotoIds.has(tile.photoId)) continue;
+      const distance = Math.hypot(tile.x + tile.width / 2 - middle.x, tile.y + tile.height / 2 - middle.y);
+      if (!nearest || distance < nearest.distance) nearest = { width: tile.width, height: tile.height, distance };
+    }
+  }
+  return nearest;
+}
+
+const EMPTY_SCALED = new WeakMap<WallLayout, WallLayout>();
+
+/** A layout scaled uniformly: every position and size, the gap and the row bands. A scale of 0 lays out nothing. */
+export function scaleWallLayout(layout: WallLayout, scale: number): WallLayout {
+  if (scale <= 0) {
+    let empty = EMPTY_SCALED.get(layout);
+    if (!empty) {
+      empty = {
+        ...layout,
+        rows: [],
+        contentHeight: 0,
+        packedPhotoCount: 0,
+        worldWidth: 0,
+        groupCenters: new Map(),
+        featuredPhotoIds: new Set(),
+      };
+      EMPTY_SCALED.set(layout, empty);
+    }
+    return empty;
+  }
+  if (scale === 1) return layout;
+  const groupCenters = new Map<string, { x: number; y: number }>();
+  for (const [key, center] of layout.groupCenters) groupCenters.set(key, { x: center.x * scale, y: center.y * scale });
+  return {
+    ...layout,
+    worldWidth: layout.worldWidth * scale,
+    contentHeight: layout.contentHeight * scale,
+    gap: layout.gap * scale,
+    groupCenters,
+    rows: layout.rows.map((row) => ({
+      ...row,
+      offsetTop: row.offsetTop * scale,
+      height: row.height * scale,
+      targetHeight: row.targetHeight * scale,
+      tiles: row.tiles.map((tile) => ({
+        ...tile,
+        x: tile.x * scale,
+        y: tile.y * scale,
+        width: tile.width * scale,
+        height: tile.height * scale,
+      })),
+    })),
+  };
 }
 
 /**
@@ -219,10 +294,6 @@ function largeFramedPhotos(groups: readonly RadialWallGroup[]): Set<string> {
     }
   }
   return large;
-}
-
-function roundBox(size: number): number {
-  return Math.floor(size / FEATURED_BOX_STEP_PX) * FEATURED_BOX_STEP_PX;
 }
 
 /** How a tile is framed: a featured photo's hero frame, or a framed wall's. */

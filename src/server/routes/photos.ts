@@ -101,6 +101,7 @@ export async function registerPhotoRoutes(
         excludeFolders: params.exclude ?? [],
         defaultFolders: defaultViewFolders(deps.curation.getSettings(), catalog),
         starred: params.starred !== undefined,
+        hasFavorites: catalog.starred.length > 0,
         defaultStarred:
           (deps.curation.getSettings()?.defaultStarred ?? false) && catalog.starred.length > 0,
       });
@@ -153,8 +154,9 @@ function snapshotChanged(
 }
 
 /**
- * With nothing picked, the wall shows the curator's default view (when
- * there is one) rather than the whole library.
+ * With nothing picked, the wall shows Favorites; without any favorites,
+ * the curator's default view (when there is one) rather than the whole
+ * library.
  */
 function resolveFilters(input: {
   years: number[];
@@ -162,10 +164,15 @@ function resolveFilters(input: {
   excludeFolders: string[];
   defaultFolders: string[];
   starred: boolean;
+  /** The visitor can see at least one favorite. */
+  hasFavorites: boolean;
   defaultStarred: boolean;
 }): ResolvedPhotoFilters {
   const nothingPicked =
     input.years.length === 0 && input.folders.length === 0 && !input.starred;
+  if (nothingPicked && input.hasFavorites) {
+    return { years: [], folders: [], excludeFolders: [], starred: true };
+  }
   if (nothingPicked && (input.defaultFolders.length > 0 || input.defaultStarred)) {
     return {
       years: [],

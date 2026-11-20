@@ -23,6 +23,10 @@ async function findTilePoint(page: Page, fx: number, fy: number, fit: Fit) {
         const visible = left >= 0 && top >= 0 && left + w <= vw && top + h <= vh;
         const kind = large ? 'large' : visible ? 'visible' : 'partial';
         if (kind !== fit) continue;
+        // Partly off-screen on the wall as well as popped, so it slides
+        // whichever of the two decides.
+        const onScreen = r.left >= 0 && r.top >= 0 && r.right <= vw && r.bottom <= vh;
+        if (fit === 'partial' && onScreen) continue;
         const x = r.left + r.width * fx;
         const y = r.top + r.height * fy;
         if (x < 5 || y < 5 || x > vw - 5 || y > vh - 5) continue;

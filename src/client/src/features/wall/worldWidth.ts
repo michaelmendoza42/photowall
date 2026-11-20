@@ -51,3 +51,15 @@ export function computeWorldWidth(viewportWidth: number): number {
     ),
   );
 }
+
+/**
+ * The window the wall is laid out for. The layout never depends on the
+ * real window: it is laid out once at this size, in world units, and the
+ * real window only sets how it's scaled to the screen (see
+ * `fitWallLayout`), so photos keep their sizes relative to each other on
+ * every screen.
+ */
+export const REFERENCE_VIEWPORT = { width: 1440, height: 900 } as const;
+
+/** The reference width tile sizes derive from, for the reference window. */
+export const REFERENCE_WORLD_WIDTH = computeWorldWidth(REFERENCE_VIEWPORT.width);

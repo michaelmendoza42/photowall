@@ -42,6 +42,8 @@ export interface CurationControls {
   /** Add the Starred album to the default view, or take it out. */
   onToggleDefaultStarred: () => void;
   onRescan: () => void;
+  /** Play the walk-in intro again, ending on the current view (for tuning it). */
+  onReplayIntro: () => void;
   /** The wall shows what guests see; curator tools keep working. */
   previewAsGuest: boolean;
   onPreviewAsGuestChange: (on: boolean) => void;
@@ -118,6 +120,8 @@ export interface ControlsPanelProps {
   share: ShareControls;
   wall: WallControls;
   errorMessage?: string | null;
+  /** Arriving at the albums just picked: another pick waits until the walk there ends. */
+  albumsLocked?: boolean;
 }
 
 export function ControlsPanel(props: ControlsPanelProps): JSX.Element {
@@ -131,6 +135,7 @@ export function ControlsPanel(props: ControlsPanelProps): JSX.Element {
     share,
     wall,
     errorMessage,
+    albumsLocked = false,
   } = props;
 
   const [pin, setPin] = useState('');
@@ -287,7 +292,12 @@ export function ControlsPanel(props: ControlsPanelProps): JSX.Element {
             </p>
           )}
 
-          <section className="controls__section">
+          <section
+            className="controls__section controls__albums"
+            data-testid="controls-albums"
+            data-locked={albumsLocked ? 'true' : undefined}
+            aria-disabled={albumsLocked || undefined}
+          >
             <header className="controls__section-header">
               <h3 className="controls__section-title">Albums</h3>
               <label className="controls__toggle">
@@ -303,6 +313,11 @@ export function ControlsPanel(props: ControlsPanelProps): JSX.Element {
                 <span>Select multiple</span>
               </label>
             </header>
+            {albumsLocked && (
+              <p className="controls__hint" data-testid="controls-albums-locked">
+                Walking to your pick…
+              </p>
+            )}
             {showStarred && (
               <ul className="album-tree" data-testid="controls-starred">
                 <li className="album-tree__item">
@@ -591,6 +606,15 @@ export function ControlsPanel(props: ControlsPanelProps): JSX.Element {
                     disabled={curation.rescanPending}
                   >
                     Rescan library
+                  </button>
+                  <p className="controls__hint">Debug</p>
+                  <button
+                    type="button"
+                    className="controls__link"
+                    data-testid="controls-replay-intro"
+                    onClick={curation.onReplayIntro}
+                  >
+                    Replay intro
                   </button>
                 </>
               ) : (

@@ -15,6 +15,16 @@ The core product surface in this repo: a large, minimal, gapless web page of pho
 - **Surfaced to users:** yes — this is the product itself
 - **Notes:** the wall is photo-first, visually minimal, gapless, and browsed via true two-axis trackpad panning or mouse click-drag panning rather than vertical scrolling
 
+### Walk-in intro
+The 3D opening on a browser's first visit: the visitor walks up to a very large copy of the wall's opening view, which flattens into the 2D wall and hands over in a cut.
+
+- **Lives in:** `docs/product/photo-wall-experience.md` (Walk-in intro); code in `src/client/src/features/intro/`
+- **Why it exists:** a sense of arriving at the wall before browsing it
+- **Used by:** both wall views (`SingleStreamWallView`, `WallCanvas`), which hand it their layout, camera and tile decorations; `introSprites.ts` takes the 2D wall's own sprites around its opening view, and `wallWalkScene.ts` hangs them in three.js (also for walking between galleries)
+- **Change risk:** medium — it must end exactly on the 2D wall's opening view, so changes to how the wall draws (frames, shadows, crops, tiers) should keep the two in step
+- **Surfaced to users:** yes — on a first visit
+- **Notes:** tuning (look-up, tilt, glide, scale, flattening) is in `introTuning.ts`; seen is remembered in `photo-wall.intro-seen.v1`
+
 ### Photos directory
 The configured filesystem directory that supplies the photo collection shown by the wall.
 
@@ -307,6 +317,15 @@ The one photo per album (folder) the curator makes its centerpiece; the wall dra
 - **Change risk:** medium — changes wall layout around album centers and curator controls
 - **Surfaced to users:** yes — the large photo on the wall, and "Make featured" for the curator
 - **Notes:** at most one per folder (featuring another asks before replacing it); never cropped; framed in a chosen frame or Random (new each page load); always screen-sharp, even on the zoomed-out overview; none for Favorites; a private one is not shown to guests
+
+### Reference window
+The window size (1440×900) every wall is laid out for, whatever the real window. The real window only sets the wall's fitted scale: the featured photo fills 90% of its width or height at the default zoom, and zoom is relative to that. Featured photos are laid out in a square box, so a portrait one hangs as large as a landscape one.
+
+- **Lives in:** `docs/product/photo-wall-experience.md` (Rules); `REFERENCE_VIEWPORT` in `src/client/src/features/wall/worldWidth.ts`, the fit in `useRadialWallLayout.ts` (`fitScale`, `scaleWallLayout`)
+- **Why it exists:** photos keep their sizes relative to each other on every screen, and resizing never re-packs the wall
+- **Used by:** both wall views, through `useRadialWallLayout`
+- **Change risk:** medium — changing it changes every wall's layout (column width, featured box, the size cap)
+- **Surfaced to users:** indirectly
 
 ### Wall spacing
 How the wall is hung: no spacing (photos edge to edge), spacing (an even gap of plaster wall between photos) or spacing with frames (every photo framed, a gallery wall).

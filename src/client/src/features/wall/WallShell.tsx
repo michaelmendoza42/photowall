@@ -64,6 +64,13 @@ import {
 } from '../../state/camera.js';
 import { INITIAL_LAYOUT } from '../../state/layout.js';
 import { DebugOverlay } from '../debug/DebugOverlay.js';
+import {
+  INTRO_SEEN_STORAGE_KEY,
+  SWITCH_DIRECTIONS,
+  shouldPlayIntro,
+} from '../intro/introPath.js';
+import type { IntroWallSource } from '../intro/introSprites.js';
+import { prewarmWalks, WallWalkthrough, type WalkRequest } from '../intro/WallWalkthrough.js';
 import { readWallSpot, writeWallSpot, type WallSpot } from './wallSpot.js';
 import { FocusedPhotoLightbox } from '../modal/FocusedPhotoLightbox.js';
 import { PhotoEditor } from '../editor/PhotoEditor.js';
@@ -94,8 +101,7 @@ import { PhotoWallSurface } from './PhotoWallSurface.js';
 import { deriveGroupedWallFoundation } from './groupedWall.js';
 import { deriveAlbumAreas, isShownFromBestOf, photoAlbumName } from './albumAreas.js';
 import {
-  computeWorldWidth,
-  WORLD_WIDTH_MAX,
+  REFERENCE_WORLD_WIDTH,
 } from './worldWidth.js';
 import { deriveActiveAlbumAreaCount } from './activeAlbumAreaCount.js';
 import type {
@@ -108,6 +114,24 @@ import {
   type PhotosQueryResponse,
   type PhotosQuerySuccessResponse,
 } from '../../../../shared/api/photos.js';
+
+/** The visitor asked for less motion. */
+function prefersReducedMotion(): boolean {
+  return window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false;
+}
+
+/** This browser's setting that turns the 3D walkthroughs off (browser tests use it). */
+export const WALKTHROUGHS_STORAGE_KEY = 'photo-wall.walkthroughs.v1';
+
+/** Whether switching albums walks to them in 3D: not with reduced motion, or where turned off. */
+function walkthroughsEnabled(): boolean {
+  if (prefersReducedMotion()) return false;
+  try {
+    return window.localStorage.getItem(WALKTHROUGHS_STORAGE_KEY) !== 'off';
+  } catch {
+    return true;
+  }
+}
 
 const DEV_PAGE_SIZE_ENV = import.meta.env.VITE_PHOTOS_PAGE_SIZE as
   | string
@@ -206,6 +230,50 @@ export function WallShell(): JSX.Element {
       : readWallSpot(),
   );
   const pendingSpotRef = useRef<WallSpot | null>(initialSpot);
+  // The 3D walkthroughs (features/intro): the walk-in intro on a browser's
+  // first visit (never over a share link or for reduced motion; seen once
+  // it ends or is skipped), and the walk to newly picked albums.
+  const walkSourceRef = useRef<(() => IntroWallSource | null) | null>(null);
+  const walkIdRef = useRef(0);
+  const [walk, setWalk] = useState<WalkRequest | null>(() => {
+    if (typeof window === 'undefined') return null;
+    let seen = false;
+    try {
+      seen = window.localStorage.getItem(INTRO_SEEN_STORAGE_KEY) !== null;
+    } catch {
+      seen = false;
+    }
+    const play = shouldPlayIntro({
+      seen,
+      shareLink: new URL(window.location.href).searchParams.has(SHARE_URL_PARAM),
+      reducedMotion: prefersReducedMotion(),
+    });
+    return play ? { id: ++walkIdRef.current, kind: 'intro' } : null;
+  });
+  // Whether the 2D wall is hidden under a walkthrough: the intro from the
+  // start, a switch from its first frame (which matches the wall exactly).
+  const [walkHidesWall, setWalkHidesWall] = useState(walk !== null);
+  /**
+   * Albums picked as a switch starts: applied once it has lifted off the
+   * wall, though the album picker shows them straight away.
+   */
+  const pendingFiltersRef = useRef<ActiveFilters | null>(null);
+  const [pendingFilters, setPendingFilters] = useState<ActiveFilters | null>(null);
+  // A switch's new albums are placed and it's walking to them: another
+  // pick can't be smooth now, so the picker waits until it arrives.
+  const [walkLocked, setWalkLocked] = useState(false);
+  const finishWalk = useCallback(() => {
+    if (walk?.kind === 'intro') {
+      try {
+        window.localStorage.setItem(INTRO_SEEN_STORAGE_KEY, '1');
+      } catch {
+        // Not remembered: it plays again next visit.
+      }
+    }
+    setWalk(null);
+    setWalkHidesWall(false);
+    setWalkLocked(false);
+  }, [walk]);
   const queryFilters = useMemo(() => toQueryFilters(filters), [filters]);
 
   const devPageSize = parseDevPageSize();
@@ -232,10 +300,8 @@ export function WallShell(): JSX.Element {
     return () => window.removeEventListener('resize', syncViewport);
   }, []);
 
-  const worldWidth = useMemo(
-    () => computeWorldWidth(camera.viewport.width || WORLD_WIDTH_MAX),
-    [camera.viewport.width],
-  );
+  // Laid out for the reference window, whatever the real one: see REFERENCE_VIEWPORT.
+  const worldWidth = REFERENCE_WORLD_WIDTH;
 
   // Keep camera world bounds in sync with the laid-out content so the
   // debug overlay (and future pan task) always reads accurate values.
@@ -465,6 +531,23 @@ export function WallShell(): JSX.Element {
 
   const screen = deriveWallScreenState(screenInput);
 
+  // Once the wall is up, ready the 3D for walking between galleries while
+  // the page is idle, so the first walk starts promptly.
+  const wallReadyForWarmup = screen.kind === 'ready';
+  useEffect(() => {
+    if (!wallReadyForWarmup || !walkthroughsEnabled()) return undefined;
+    const warm = () => {
+      const source = walkSourceRef.current?.();
+      if (source && source.packed.packedPhotoCount > 0) prewarmWalks(source);
+    };
+    if ('requestIdleCallback' in window) {
+      const handle = window.requestIdleCallback(warm, { timeout: 4000 });
+      return () => window.cancelIdleCallback(handle);
+    }
+    const timer = setTimeout(warm, 2000);
+    return () => clearTimeout(timer);
+  }, [wallReadyForWarmup]);
+
   const handleLoadMore = useCallback(() => {
     if (!photosQuery.hasNextPage || photosQuery.isFetchingNextPage) return;
     void photosQuery.fetchNextPage();
@@ -492,9 +575,47 @@ export function WallShell(): JSX.Element {
     };
   }, [photos, wallStats]);
 
-  const handleFiltersChange = useCallback((next: ActiveFilters) => {
-    setControlsError(null);
-    setFilters(next);
+  const filtersRef = useRef(filters);
+  filtersRef.current = filters;
+  const handleFiltersChange = useCallback(
+    (next: ActiveFilters) => {
+      setControlsError(null);
+      const changed =
+        JSON.stringify(toQueryFilters(next)) !== JSON.stringify(toQueryFilters(filtersRef.current));
+      const showing = walkSourceRef.current?.() ?? null;
+      if (walk !== null) {
+        // Arriving at the last pick: nothing changes until the walk ends.
+        if (walkLocked) return;
+        // Still on the old wall: the walk heads for the new pick instead.
+        if (walk.kind === 'switch' && pendingFiltersRef.current) {
+          pendingFiltersRef.current = next;
+          setPendingFilters(next);
+          return;
+        }
+        // Walking on while the albums load: these load instead, and the
+        // walk goes on until they're there.
+      }
+      // Other albums, with the wall up: walk to them, loading them on the way.
+      if (changed && showing && walk === null && walkthroughsEnabled()) {
+        pendingFiltersRef.current = next;
+        setPendingFilters(next);
+        setWalk({
+          id: ++walkIdRef.current,
+          kind: 'switch',
+          direction: SWITCH_DIRECTIONS[Math.floor(Math.random() * SWITCH_DIRECTIONS.length)]!,
+          fromKey: showing.selectionKey,
+        });
+        return;
+      }
+      setFilters(next);
+    },
+    [walk, walkLocked],
+  );
+  const applyPendingFilters = useCallback(() => {
+    const next = pendingFiltersRef.current;
+    pendingFiltersRef.current = null;
+    setPendingFilters(null);
+    if (next) setFilters(next);
   }, []);
 
   const handleLibraryRootChange = useCallback(
@@ -1023,7 +1144,6 @@ export function WallShell(): JSX.Element {
     spacing: shownSpacing,
     randomFrames: display.randomFrames,
     selectionKey,
-    worldWidth,
     hasNextPage: photosQuery.hasNextPage,
     isFetchingNextPage: photosQuery.isFetchingNextPage,
     onLoadMore: handleLoadMore,
@@ -1034,6 +1154,7 @@ export function WallShell(): JSX.Element {
     onPhotoOpen: handlePhotoOpen,
     isModalOpen: focusedPhoto.photo !== null,
     focusNavigatorRef,
+    walkSourceRef,
   };
 
   const activeLayoutMode = groupedFoundation?.mode ?? 'single';
@@ -1043,6 +1164,7 @@ export function WallShell(): JSX.Element {
       className="wall"
       data-testid="wall-shell"
       data-screen={screen.kind}
+      data-walkthrough={walkHidesWall ? 'playing' : undefined}
       data-modal-open={focusedPhoto.photo ? 'true' : 'false'}
       data-controls-open={menuOpen ? 'true' : 'false'}
       data-layout-mode={activeLayoutMode}
@@ -1080,12 +1202,25 @@ export function WallShell(): JSX.Element {
         />
       )}
 
+      {walk && (
+        <WallWalkthrough
+          key={walk.id}
+          request={walk}
+          getSource={() => walkSourceRef.current?.() ?? null}
+          spacing={shownSpacing}
+          onReady={() => setWalkHidesWall(true)}
+          onLifted={applyPendingFilters}
+          onCommitted={() => setWalkLocked(true)}
+          onDone={finishWalk}
+        />
+      )}
       <div className="wall-veil" ref={veilRef} aria-hidden="true" data-testid="wall-veil" />
       <ControlsPanel
         open={menuOpen}
         onToggleOpen={() => setMenuOpen((v) => !v)}
-        filters={filters}
+        filters={pendingFilters ?? filters}
         onFiltersChange={handleFiltersChange}
+        albumsLocked={walkLocked}
         facets={treeFacets ?? null}
         curation={{
           session,
@@ -1104,6 +1239,11 @@ export function WallShell(): JSX.Element {
                 setToast({ message: `Could not save the defaults: ${err.message}`, tone: 'error' }),
             }),
           onRescan: handleRescan,
+          onReplayIntro: () => {
+            setMenuOpen(false);
+            setWalk({ id: ++walkIdRef.current, kind: 'intro' });
+            setWalkHidesWall(true);
+          },
           previewAsGuest: guestView,
           onPreviewAsGuestChange: handleGuestPreviewChange,
           pinEntry,

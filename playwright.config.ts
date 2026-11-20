@@ -3,6 +3,7 @@ import os from 'node:os';
 import { sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { defineConfig, devices } from '@playwright/test';
+import { introSeenState } from './playwright/introSeen.js';
 
 const port = 5176;
 const wallLibraryRoot = fileURLToPath(new URL('./fixtures/library-wall/', import.meta.url));
@@ -20,6 +21,8 @@ export default defineConfig({
   outputDir: 'test-results/playwright',
   use: {
     baseURL: `http://127.0.0.1:${port}`,
+    // Returning visitors: the walk-in intro has played (see playwright/introSeen.ts).
+    storageState: introSeenState(`http://127.0.0.1:${port}`),
     headless: true,
     screenshot: 'only-on-failure',
     trace: 'retain-on-failure',

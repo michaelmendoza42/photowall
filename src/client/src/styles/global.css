@@ -824,6 +824,12 @@ body {
 	font-size: 12px;
 }
 
+/* Arriving at the albums just picked: another pick waits until the walk ends. */
+.controls__albums[data-locked="true"] .album-tree {
+  pointer-events: none;
+  opacity: 0.5;
+}
+
 .controls__warning {
 	margin: 0 0 0.5rem;
 	padding: 0.35rem 0.5rem;
@@ -1691,4 +1697,40 @@ button.album-tree__disclosure:focus-visible {
 .frame-picker__mat[data-selected='true'] {
 	border-color: var(--pw-accent);
 	color: var(--pw-fg);
+}
+
+/* The 3D walkthroughs (features/intro): the walk-in intro and the walk to
+   new albums. While one covers the wall, the wall's canvas and its own
+   window light hide; the walkthrough's stage sits over the wall with a copy
+   of the window light over it, so the light is the same before, during and
+   after. Its skip catcher takes every input under the menu. */
+.wall[data-walkthrough="playing"] .wall-canvas__pixi,
+.wall[data-walkthrough="playing"] .wall-canvas > .wall-sunlight {
+	visibility: hidden;
+}
+
+.wall-walk__stage {
+	position: fixed;
+	inset: 0;
+	z-index: 15;
+	pointer-events: none;
+}
+
+.wall-walk__stage canvas {
+	display: block;
+}
+
+.wall-sunlight.wall-walk__light {
+	position: fixed;
+	z-index: 16;
+}
+
+.wall-walk__skip {
+	position: fixed;
+	inset: 0;
+	z-index: 17;
+	border: 0;
+	padding: 0;
+	background: transparent;
+	cursor: default;
 }

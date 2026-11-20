@@ -476,8 +476,9 @@ describe('curation routes', () => {
         headers: { cookie: who },
       });
     expect((await media(vip)).statusCode).toBe(200);
-    // ...but only open albums, and no curator tools.
-    expect((await photos(vip)).totalMatching).toBe((await photos(cookie, `folder=${WEDDING}`)).totalMatching);
+    // ...opens on Favorites like everyone, but sees only open albums, and no curator tools.
+    expect((await photos(vip)).appliedFilters).toMatchObject({ folders: [], starred: true });
+    expect((await photos(vip, 'folder=2023')).totalMatching).toBe(0);
     expect((await curatorPut(vip, CURATION_ALBUM_DISPLAY_PATH, { folder: '', onDisplay: true })).statusCode).toBe(403);
     // A plain guest still doesn't see it.
     expect(await ids(undefined, `folder=${WEDDING}`)).not.toContain(target.id);
@@ -538,17 +539,32 @@ describe('curation routes', () => {
     expect((sneaky.json() as PhotosQuerySuccessResponse).totalMatching).toBe(5);
   });
 
-  it('shows the default view when nothing is picked', async () => {
+  it('shows Favorites when nothing is picked, or the default view without any favorites', async () => {
     await start({ pin: PIN, libraryWrites: false });
     const cookie = await login();
     await curatorPut(cookie, CURATION_ALBUM_DISPLAY_PATH, { folder: '', onDisplay: true });
     await curatorPut(cookie, CURATION_DEFAULT_VIEW_PATH, { folders: [WEDDING] });
 
+    // No favorites yet: the curator's default view.
     const byDefault = await photos();
     expect(byDefault.totalMatching).toBe(3);
     expect(byDefault.appliedFilters.folders).toEqual([WEDDING]);
     // Picking albums overrides the default view.
     expect((await photos(undefined, 'folder=2023')).totalMatching).toBe(1);
+
+    // With a favorite, nothing picked always means Favorites.
+    const favorite = (await photos(cookie, 'folder=2023')).photos[0]!;
+    await app.inject({
+      method: 'POST',
+      url: curationPhotoStarPath(favorite.id),
+      payload: { starred: true },
+      headers: { cookie },
+    });
+    const favorites = await photos();
+    expect(favorites.appliedFilters).toMatchObject({ folders: [], starred: true });
+    expect(favorites.photos.map((photo) => photo.id)).toEqual([favorite.id]);
+    // A pick still wins.
+    expect((await photos(undefined, `folder=${WEDDING}`)).totalMatching).toBe(3);
   });
 
   it('hides a photo by moving it, and restores it', async () => {

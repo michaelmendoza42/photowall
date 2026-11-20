@@ -464,6 +464,9 @@ async function findTileOverlappedByLaterRow(page: Page): Promise<{
 			) {
 				continue;
 			}
+			// Only a tile the tap would reach: not under the debug overlay or other UI.
+			const hit = document.elementFromPoint(x, y);
+			if (!hit || !(hit === tile || tile.contains(hit))) continue;
 
 			const ownRowIndex = rows.indexOf(tile.parentElement);
 			const overlapsLaterRow = rows.slice(ownRowIndex + 1).some((row) => {

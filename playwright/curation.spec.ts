@@ -1,4 +1,5 @@
 import { spawn, type ChildProcess } from 'node:child_process';
+import { introSeenState } from './introSeen.js';
 import { promises as fs } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -32,7 +33,7 @@ let libraryRoot = '';
 let dataRoot = '';
 
 test.describe.configure({ mode: 'serial', timeout: 90_000 });
-test.use({ baseURL: BASE_URL });
+test.use({ baseURL: BASE_URL, storageState: introSeenState(BASE_URL) });
 
 test.beforeAll(async () => {
   libraryRoot = await fs.mkdtemp(path.join(os.tmpdir(), 'photo-wall-curation-lib-'));
@@ -377,7 +378,7 @@ test('a share link reopens the same albums for someone else', async ({ page, bro
   const link = await page.getByTestId('controls-share-url').inputValue();
   expect(link).toMatch(new RegExp(`^${BASE_URL}/\\?s=[A-Za-z0-9_-]{10}$`));
 
-  const other = await browser.newContext({ baseURL: BASE_URL });
+  const other = await browser.newContext({ baseURL: BASE_URL, storageState: introSeenState(BASE_URL) });
   const viewer = await other.newPage();
   await viewer.goto(link);
   await expect(viewer.getByTestId('wall-shell')).toHaveAttribute('data-screen', 'ready', {
@@ -421,9 +422,35 @@ interface PhotoRow {
   frame?: { frame: string; mat: string };
 }
 
+/**
+ * Every photo this visitor can see. With nothing picked the wall shows
+ * Favorites, so pick every top-level folder instead.
+ */
 async function allPhotos(api: APIRequestContext): Promise<PhotoRow[]> {
-  const res = await api.get('/api/photos?limit=5000');
+  const facets = (await (await api.get('/api/library/facets')).json()) as { folders: Array<{ path: string }> };
+  const top = facets.folders.map((folder) => folder.path).filter((path) => path !== '' && !path.includes('/'));
+  const query = top.map((path) => `folder=${encodeURIComponent(path)}`).join('&');
+  const res = await api.get(`/api/photos?limit=5000&${query}`);
   return ((await res.json()) as { photos: PhotoRow[] }).photos;
+}
+
+/**
+ * Open the wall on one album (the biggest) when the page next loads: with
+ * nothing picked the wall shows Favorites, which earlier tests filled with
+ * a few photos from several albums.
+ */
+async function pickBiggestAlbum(page: Page): Promise<void> {
+  const counts = new Map<string, number>();
+  for (const photo of await allPhotos(page.request)) {
+    counts.set(photo.directoryPath, (counts.get(photo.directoryPath) ?? 0) + 1);
+  }
+  const album = [...counts].sort((a, b) => b[1] - a[1])[0]![0];
+  await page.addInitScript((folder) => {
+    localStorage.setItem(
+      'photo-wall.active-filters.v1',
+      JSON.stringify({ years: [], folders: [folder], excludeFolders: [] }),
+    );
+  }, album);
 }
 
 async function photoById(api: APIRequestContext, id: string): Promise<PhotoRow> {
@@ -487,7 +514,7 @@ test('the curator stars photos into Favorites, which viewers can pick', async ({
   await expect(star).toHaveAttribute('data-starred', 'true');
   await page.getByTestId('focused-photo-close').click();
 
-  const other = await browser.newContext({ baseURL: BASE_URL });
+  const other = await browser.newContext({ baseURL: BASE_URL, storageState: introSeenState(BASE_URL) });
   const viewer = await other.newPage();
   await viewer.goto('/');
   await expect(viewer.getByTestId('wall-shell')).toHaveAttribute('data-screen', 'ready', {
@@ -578,7 +605,7 @@ test('a private photo stays where it is but guests never see it', async ({ page,
   await page.getByTestId('focused-photo-close').click();
   expect(await exists(path.join(libraryRoot, photo.relativePath))).toBe(true);
 
-  const other = await browser.newContext({ baseURL: BASE_URL });
+  const other = await browser.newContext({ baseURL: BASE_URL, storageState: introSeenState(BASE_URL) });
   const viewer = await other.newPage();
   await viewer.goto('/');
   await expect(viewer.getByTestId('wall-shell')).toHaveAttribute('data-screen', 'ready', {
@@ -595,6 +622,7 @@ test('the curator features one photo per album in a frame, confirming before rep
   page,
 }) => {
   await page.request.post('/api/curation/session', { data: { pin: PIN } });
+  await pickBiggestAlbum(page);
   await page.goto('/');
   await expect(page.getByTestId('wall-shell')).toHaveAttribute('data-screen', 'ready', {
     timeout: 60_000,
@@ -764,7 +792,7 @@ test('the curator hangs the wall with spacing and frames; guests start there and
 
   // A guest starts from the curator's defaults and can change the spacing,
   // fading to black and back.
-  const other = await browser.newContext({ baseURL: BASE_URL });
+  const other = await browser.newContext({ baseURL: BASE_URL, storageState: introSeenState(BASE_URL) });
   const guest = await other.newPage();
   await guest.goto('/');
   const guestWall = guest.getByTestId('wall-canvas');
@@ -810,6 +838,7 @@ test('the curator hangs the wall with spacing and frames; guests start there and
 test('fancy frames are their own group, and random frames can come from them', async ({ page }) => {
   await page.request.post('/api/curation/session', { data: { pin: PIN } });
   await page.request.put('/api/curation/display', { data: { lightboxFrames: true } });
+  await pickBiggestAlbum(page);
   await page.goto('/');
   await expect(page.getByTestId('wall-shell')).toHaveAttribute('data-screen', 'ready', {
     timeout: 60_000,
@@ -869,6 +898,24 @@ test('fancy frames are their own group, and random frames can come from them', a
   await page.request.put('/api/curation/display', { data: { lightboxFrames: false, randomFrames: 'standard' } });
 });
 
+test('the curator can replay the walk-in intro from the menu, again and again', async ({ page }) => {
+  test.setTimeout(120_000);
+  await page.request.post('/api/curation/session', { data: { pin: PIN } });
+  await page.goto('/');
+  await expect(page.getByTestId('wall-shell')).toHaveAttribute('data-screen', 'ready', {
+    timeout: 60_000,
+  });
+  // Already seen: it doesn't play by itself.
+  await expect(page.getByTestId('wall-intro')).toHaveCount(0);
+  for (let round = 0; round < 2; round += 1) {
+    await openControls(page);
+    await page.getByTestId('controls-replay-intro').click();
+    await expect(page.getByTestId('wall-intro')).toBeAttached();
+    await expect(page.getByTestId('wall-intro')).toHaveCount(0, { timeout: 90_000 });
+    await expect(page.getByTestId('wall-shell')).not.toHaveAttribute('data-walkthrough', /.+/);
+  }
+});
+
 test('the curator previews the wall as a guest and keeps curating', async ({ page }) => {
   await page.request.post('/api/curation/session', { data: { pin: PIN } });
   // The previous test made a photo private.
@@ -912,7 +959,7 @@ test('a guest stepping through photos skips one made private after their wall lo
   page,
   browser,
 }) => {
-  const other = await browser.newContext({ baseURL: BASE_URL });
+  const other = await browser.newContext({ baseURL: BASE_URL, storageState: introSeenState(BASE_URL) });
   const viewer = await other.newPage();
   await viewer.goto('/');
   await expect(viewer.getByTestId('wall-shell')).toHaveAttribute('data-screen', 'ready', {
