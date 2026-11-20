@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  DEFAULT_WALL_ZOOM,
   MAX_WALL_ZOOM,
   MAX_WHEEL_ZOOM_STEP,
   MIN_WALL_ZOOM,
@@ -26,8 +27,8 @@ describe('wheelZoom (trackpad pinch)', () => {
   });
 
   it('caps a single mouse-wheel notch to a button-sized step', () => {
-    expect(wheelZoom(1, -100)).toBeCloseTo(MAX_WHEEL_ZOOM_STEP);
-    expect(wheelZoom(1, 100)).toBeCloseTo(1 / MAX_WHEEL_ZOOM_STEP);
+    expect(wheelZoom(DEFAULT_WALL_ZOOM, -100)).toBeCloseTo(DEFAULT_WALL_ZOOM * MAX_WHEEL_ZOOM_STEP);
+    expect(wheelZoom(DEFAULT_WALL_ZOOM, 100)).toBeCloseTo(DEFAULT_WALL_ZOOM / MAX_WHEEL_ZOOM_STEP);
   });
 
   it('clamps to the supported zoom range', () => {
@@ -43,19 +44,19 @@ describe('pinchZoom (touch)', () => {
   });
 
   it('composes across touch moves the same as one move', () => {
-    const stepwise = pinchZoom(pinchZoom(1, 1.2), 1.25);
-    expect(stepwise).toBeCloseTo(pinchZoom(1, 1.5));
+    const stepwise = pinchZoom(pinchZoom(DEFAULT_WALL_ZOOM, 1.1), 1.1);
+    expect(stepwise).toBeCloseTo(pinchZoom(DEFAULT_WALL_ZOOM, 1.21));
   });
 
   it('ignores invalid distance ratios', () => {
-    expect(pinchZoom(1.3, 0)).toBe(1.3);
-    expect(pinchZoom(1.3, Number.NaN)).toBe(1.3);
+    expect(pinchZoom(0.8, 0)).toBe(0.8);
+    expect(pinchZoom(0.8, Number.NaN)).toBe(0.8);
   });
 });
 
 describe('stepZoom (zoom buttons)', () => {
   it('multiplies and clamps', () => {
-    expect(stepZoom(1, 1.25)).toBeCloseTo(1.25);
+    expect(stepZoom(DEFAULT_WALL_ZOOM, 1.25)).toBeCloseTo(DEFAULT_WALL_ZOOM * 1.25);
     expect(stepZoom(MAX_WALL_ZOOM, 1.25)).toBe(MAX_WALL_ZOOM);
   });
 });

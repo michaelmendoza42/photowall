@@ -30,10 +30,11 @@ import type { WallFocusNavigator } from "./focusNavigation.js";
 import { PixiWallSurface } from "./PixiWallSurface.js";
 import { WallSunlight } from "./WallSunlight.js";
 import { WallZoomControls } from "./WallZoomControls.js";
+import { ZoomDebugReadout } from "./ZoomDebugReadout.js";
 import { useTouchPinchZoom } from "./useTouchPinchZoom.js";
 import {
-	MAX_WALL_ZOOM,
-	MIN_WALL_ZOOM,
+	clampZoom,
+	DEFAULT_WALL_ZOOM,
 	stepZoom,
 	wheelZoom,
 	zoomAnchorDelta,
@@ -200,7 +201,7 @@ export function SingleStreamWallView(
 	const [hoverPreview, setHoverPreview] = useState<HoverPreviewState | null>(
 		null,
 	);
-	const [zoom, setZoom] = useState(1);
+	const [zoom, setZoom] = useState(DEFAULT_WALL_ZOOM);
 
 	const zoomRef = useRef(zoom);
 	useEffect(() => {
@@ -355,7 +356,7 @@ export function SingleStreamWallView(
 	const setZoomAtCenter = useCallback(
 		(nextZoom: number) => {
 			const rect = containerRef.current?.getBoundingClientRect();
-			applyZoom(Math.min(MAX_WALL_ZOOM, Math.max(MIN_WALL_ZOOM, nextZoom)), {
+			applyZoom(clampZoom(nextZoom), {
 				x: (rect?.width ?? 0) / 2,
 				y: (rect?.height ?? 0) / 2,
 			});
@@ -846,6 +847,7 @@ export function SingleStreamWallView(
 				onZoomOut={() => changeZoom(1 / 1.25)}
 				onZoomIn={() => changeZoom(1.25)}
 			/>
+			<ZoomDebugReadout zoom={zoom} />
 
 			<div
 				className="wall-canvas__world wall-canvas__world--hit-targets"

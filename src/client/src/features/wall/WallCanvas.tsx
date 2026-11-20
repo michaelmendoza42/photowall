@@ -37,8 +37,10 @@ import { PixiWallSurface } from "./PixiWallSurface.js";
 import { WallSunlight } from "./WallSunlight.js";
 import { wallTileZOrder } from "./pixiScene.js";
 import { WallZoomControls } from "./WallZoomControls.js";
+import { ZoomDebugReadout } from "./ZoomDebugReadout.js";
 import { useTouchPinchZoom } from "./useTouchPinchZoom.js";
 import {
+	DEFAULT_WALL_ZOOM,
 	stepZoom,
 	wheelZoom,
 	zoomAnchorDelta,
@@ -274,7 +276,7 @@ export function WallCanvas(props: WallCanvasProps): JSX.Element {
 	const [hoverPreview, setHoverPreview] = useState<HoverPreviewState | null>(
 		null,
 	);
-	const [zoom, setZoom] = useState(1);
+	const [zoom, setZoom] = useState(DEFAULT_WALL_ZOOM);
 	const [signpostsVisible, setSignpostsVisible] = useState(false);
 
 	const zoomRef = useRef(zoom);
@@ -1217,6 +1219,7 @@ export function WallCanvas(props: WallCanvasProps): JSX.Element {
 				onZoomOut={() => changeZoom(1 / 1.25)}
 				onZoomIn={() => changeZoom(1.25)}
 			/>
+			<ZoomDebugReadout zoom={zoom} />
 
 			{/*
         Interaction bridge: Pixi owns the visible wall, while a

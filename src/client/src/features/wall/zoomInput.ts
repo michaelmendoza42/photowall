@@ -1,12 +1,14 @@
 // Zoom input math shared by the single-stream and grouped wall views.
 
-export const MIN_WALL_ZOOM = 0.55;
-export const MAX_WALL_ZOOM = 2.4;
+export const MIN_WALL_ZOOM = 0.4;
+export const MAX_WALL_ZOOM = 1;
+/** The zoom a wall opens at. */
+export const DEFAULT_WALL_ZOOM = 0.6;
 
 /**
  * Trackpad pinch arrives as ctrl/⌘ + wheel. Browsers report a pinch that
  * doubles finger spread as roughly 70 deltaY, so this sensitivity covers the
- * whole zoom range (~4.4×) in about one comfortable pinch.
+ * whole zoom range (2.5×) in about one comfortable pinch.
  */
 export const WHEEL_ZOOM_SENSITIVITY = 0.02;
 
@@ -23,7 +25,7 @@ export const MAX_WHEEL_ZOOM_STEP = 1.25;
  */
 export const PINCH_ZOOM_EXPONENT = 1.75;
 
-function clampZoom(zoom: number): number {
+export function clampZoom(zoom: number): number {
   return Math.min(MAX_WALL_ZOOM, Math.max(MIN_WALL_ZOOM, zoom));
 }
 

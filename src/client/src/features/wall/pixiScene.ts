@@ -8,6 +8,7 @@ import {
 } from './mediaSourceResolver.js';
 import type { FrameMat, FrameStyle } from '../../../../shared/api/curation.js';
 import { frameDepth, tileFrameGeometry } from './featuredFrames.js';
+import { DEFAULT_WALL_ZOOM } from './zoomInput.js';
 
 export interface PixiSceneTileInput {
   key: string;
@@ -77,8 +78,8 @@ export interface PixiSceneView {
   pixelRatio: number;
 }
 
-// Initial zoom is an overview: thumbnails keep the first real-library frame responsive.
-export const FAR_ZOOM_MAX = 1.05;
+// The opening zoom is an overview: thumbnails keep the first real-library frame responsive.
+export const FAR_ZOOM_MAX = DEFAULT_WALL_ZOOM * 1.05;
 
 /** Wall tiers, smallest to largest. */
 export const WALL_VARIANT_TIERS: readonly MediaVariant[] = ['thumb', 'wall', 'modal', 'detail'];
