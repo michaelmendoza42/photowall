@@ -46,21 +46,31 @@ export const INTRO_TUNING = {
   /** How much the 3D light shades the wall and frames before flattening (0 none, 1 all). */
   lightStrength: 0.55,
   /**
-   * Switching galleries: the view lifts into 3D and steps back, walks along
-   * the wall (left or right) for as long as the new gallery takes to load,
-   * eases to a stop at it and walks up to it. About 4.5 seconds when it's
-   * ready straight away. Seconds for the lift, the step back and the walk
-   * up; the walk along the wall is paced instead.
+   * Switching galleries: the view lifts into 3D and moves along one arc to
+   * the new gallery's view: back from the wall and in again, deeper the
+   * longer the new albums take to load. About 4.5 seconds when they're
+   * ready straight away.
    */
   switchLiftSeconds: 0.35,
-  switchBackSeconds: 0.9,
-  switchApproachSeconds: 1.0,
+  /** Seconds a quick switch takes, from the old view to the new. */
+  switchQuickSeconds: 4.5,
   /** Walking pace along the wall, in view widths a second. */
   switchWalkScreensPerSecond: 1.7,
-  /** Seconds to get up to walking pace after stepping back. */
-  switchRampSeconds: 0.8,
-  /** How far back from the wall the visitor steps, in meters. */
-  switchBackMeters: 7,
+  /** Seconds to get up to walking pace from the start. */
+  switchRampSeconds: 1.4,
+  /** How deep the arc is, as a share of its length: for a quick switch... */
+  switchArcShallow: 0.14,
+  /** ...and for a walk `switchArcDeepAfter` times as long, or longer. */
+  switchArcDeep: 0.36,
+  switchArcDeepAfter: 2.5,
+  /** The furthest back from the 2D view the arc goes, in meters (the hall is about 12 across). */
+  switchArcMaxMeters: 7,
+  /**
+   * The 2D wall carries the start of the walk (zooming out and panning, which
+   * on a flat wall looks the same) until the 3D is up, for at most this many
+   * seconds; past that it holds still and the 3D carries on from there.
+   */
+  switchFlatLeadSeconds: 1,
   /** How far the visitor turns to face down the hall at walking pace, in degrees. */
   switchGlanceDegrees: 40,
   /**

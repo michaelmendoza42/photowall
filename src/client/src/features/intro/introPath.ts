@@ -82,42 +82,32 @@ export function switchSideOffset(viewWidth: number, tuning: IntroTuning): number
   return Math.max(2 * tuning.switchColumnScreens * viewWidth, tuning.switchMinSideMeters);
 }
 
-/** The camera's distance from the wall `seconds` into a switch's step back. */
-function steppingBack(seconds: number, tuning: IntroTuning): number {
-  const end = endDistance(tuning);
-  const back = Math.max(end, tuning.switchBackMeters);
-  return end + (back - end) * easeInOut(seconds / tuning.switchBackSeconds);
-}
-
 /**
- * The 2D wall's zoom (relative to where it was) that shows exactly what the
- * flat wall looks like `seconds` into a switch's step back: on a flat wall
- * facing the camera, stepping back is zooming out about the middle. So a
- * switch starts stepping back on the 2D wall the moment it's picked, and
- * the 3D takes over from there whenever it's ready.
- */
-export function switchStepBackZoom(seconds: number, tuning: IntroTuning): number {
-  return endDistance(tuning) / steppingBack(seconds, tuning);
-}
-
-/**
- * A gallery switch's walk: from exactly the current 2D view (flat), it
- * lifts into 3D and steps back, then walks along the wall at a steady pace,
- * facing down the hall, for as long as the new gallery takes to load. Once
- * it's there (`arrive`), the walk eases to a stop at the new gallery's view
- * and walks up to it, ending exactly on its 2D view (flat).
+ * A gallery switch's walk: one arc from exactly the current 2D view (flat)
+ * to the new gallery's view (flat), curving back from the wall and in
+ * again, the heading turning toward the way it goes and back on one smooth
+ * curve. How far it goes isn't known until the new albums have loaded, so
+ * the arc is shaped as it goes: until then it curves back along the start
+ * of an arc that deepens the longer the walk (from shallow for a quick
+ * switch to well back across the hall for a long one), walking on at its
+ * deepest, facing down the hall. Once the new gallery is there (`arrive`),
+ * the rest of the arc curves in to its view at the depth reached.
  */
 export class SwitchWalk {
-  private plan: { t0: number; x0: number; v0: number; x1: number; seconds: number } | null = null;
-  /** When the 3D took over from the 2D wall's step back: it lifts into 3D from there. */
+  private plan: { t0: number; x0: number; v0: number; x1: number; seconds: number; p0: number; depth: number } | null = null;
+  /** When the 3D took over from the 2D wall's start: it lifts into 3D from there. */
   private handoff = 0;
+  /** How far the new gallery's view is along the wall when it's ready straight away (meters). */
+  private readonly quickSpan: number;
 
   constructor(
     private readonly direction: SwitchDirection,
     /** The view's width at the wall, in meters. */
     private readonly viewWidth: number,
     private readonly tuning: IntroTuning,
-  ) {}
+  ) {
+    this.quickSpan = switchSideOffset(viewWidth, tuning);
+  }
 
   /** The 3D takes over `seconds` in: the lift into 3D starts then. */
   liftFrom(seconds: number): void {
@@ -134,23 +124,22 @@ export class SwitchWalk {
     return this.tuning.switchWalkScreensPerSecond * this.viewWidth;
   }
 
-  /** When the visitor stops in front of the new gallery, or null until it's there. */
+  /** When the switch ends on the new gallery's 2D view, or null until it's there. */
   get arrivesAt(): number | null {
     return this.plan ? this.plan.t0 + this.plan.seconds : null;
   }
 
   /** When the switch ends on the new gallery's 2D view (infinite until it's there). */
   get endsAt(): number {
-    const arrives = this.arrivesAt;
-    return arrives === null ? Number.POSITIVE_INFINITY : arrives + this.tuning.switchApproachSeconds;
+    return this.arrivesAt ?? Number.POSITIVE_INFINITY;
   }
 
   /** How far along the wall (meters) and how fast (meters a second) the visitor is `seconds` in. */
   along(seconds: number): { x: number; v: number } {
     const plan = this.plan;
     if (!plan || seconds <= plan.t0) return this.cruise(seconds);
-    // Easing from the walking pace to a stop at the new view (a cubic that
-    // keeps the speed it starts with, so the slow-down has no jolt).
+    // Easing from the speed it had to a stop at the new view (a cubic that
+    // keeps the speed it starts with, so there's no jolt).
     const T = plan.seconds;
     const s = Math.min(1, (seconds - plan.t0) / T);
     const x = (2 * s ** 3 - 3 * s ** 2 + 1) * plan.x0 + (s ** 3 - 2 * s ** 2 + s) * T * plan.v0 + (3 * s ** 2 - 2 * s ** 3) * plan.x1;
@@ -158,51 +147,82 @@ export class SwitchWalk {
     return { x, v: s >= 1 ? 0 : v };
   }
 
-  /** The new gallery is there, its view `x1` meters along the wall: ease to a stop there. */
+  /**
+   * How far round the arc the visitor is (0 at the old view, ½ at its
+   * deepest, 1 at the new view) and how deep the arc is (meters back from
+   * the 2D view), `seconds` in.
+   */
+  arc(seconds: number): { p: number; depth: number } {
+    const plan = this.plan;
+    const { x } = this.along(seconds);
+    if (!plan || seconds <= plan.t0) {
+      // Not knowing where it ends: the arc it would be if the new view were
+      // about twice as far as it's come (never nearer than a quick
+      // switch's), so it reaches the middle of its arc and walks on there.
+      const span = Math.hypot(this.quickSpan, 2 * x);
+      return { p: span > 0 ? x / span : 0, depth: this.depthFor(span) };
+    }
+    const share = plan.x1 > plan.x0 ? (x - plan.x0) / (plan.x1 - plan.x0) : 1;
+    return { p: plan.p0 + (1 - plan.p0) * Math.min(1, Math.max(0, share)), depth: plan.depth };
+  }
+
+  /** The new gallery is there, its view `x1` meters along the wall: curve in to it. */
   arrive(seconds: number, x1: number): void {
     if (this.plan) return;
-    const t0 = Math.max(seconds, this.tuning.switchBackSeconds);
-    const { x: x0, v: v0 } = this.cruise(t0);
+    const { x: x0, v: v0 } = this.cruise(seconds);
+    const { p: p0, depth } = this.arc(seconds);
     const distance = Math.max(0, x1 - x0);
-    // About two thirds of the walking pace on average from a standstill;
-    // from walking pace, a slow-down that never runs past the view.
-    this.plan = { t0, x0, v0, x1, seconds: Math.max(0.5, (1.5 * distance) / this.pace) };
+    const pace = this.pace;
+    // From a standstill, the quick walk's length; from walking pace, an
+    // ease to a stop that never runs past the view.
+    const quick = this.tuning.switchQuickSeconds * (1 - Math.min(1, v0 / pace));
+    let T = Math.max(0.5, (1.5 * distance) / pace, quick);
+    if (v0 > 0) T = Math.min(T, (3 * distance) / v0);
+    this.plan = { t0: seconds, x0, v0, x1, seconds: Math.max(0.5, T), p0, depth };
   }
 
   /** The camera `seconds` in. */
   pose(seconds: number): WalkPose {
     const { tuning } = this;
     const end = endDistance(tuning);
-    const back = Math.max(end, tuning.switchBackMeters);
     const lift = easeInOut((seconds - this.handoff) / tuning.switchLiftSeconds);
-    const arrives = this.arrivesAt;
-    const approachTime = arrives === null ? -1 : (seconds - arrives) / tuning.switchApproachSeconds;
-    const depth = Math.min(lift, fadeOut(Math.min(1, Math.max(0, approachTime)), 1 - tuning.flattenShare * 1.6));
-    const z = approachTime > 0 ? back + (end - back) * easeInOut(approachTime) : steppingBack(seconds, tuning);
-    const { x, v } = this.along(seconds);
+    const { x } = this.along(seconds);
+    const { p, depth } = this.arc(seconds);
     const sign = this.direction === 'right' ? 1 : -1;
-    // Facing down the hall the way they walk, as far as they're walking at
-    // pace (turning right is a negative yaw); back to the wall as they stop.
-    const facing = Math.min(1, v / this.pace);
+    // Turned toward the way it goes most at the arc's middle (turning right
+    // is a negative yaw), facing the wall at both ends.
+    const facing = Math.sin(Math.PI * p) ** 2;
     return {
       x: sign * x,
-      z,
+      z: end + depth * Math.sin(Math.PI * p),
       yaw: -sign * ((tuning.switchGlanceDegrees * Math.PI) / 180) * facing,
       pitch: 0,
-      depth,
+      depth: Math.min(lift, fadeOut(p, 1 - tuning.flattenShare)),
     };
   }
 
-  /** Walking along the wall at pace (no destination yet): starting from rest after stepping back. */
+  /**
+   * How deep an arc `span` meters long is: as deep as a share of its length
+   * that grows from `switchArcShallow` (a quick switch) to `switchArcDeep`
+   * (a walk `switchArcDeepAfter` times as long), never further back than
+   * `switchArcMaxMeters`.
+   */
+  private depthFor(span: number): number {
+    const { tuning } = this;
+    const longer = Math.min(1, Math.max(0, (span / this.quickSpan - 1) / (tuning.switchArcDeepAfter - 1)));
+    const share = tuning.switchArcShallow + (tuning.switchArcDeep - tuning.switchArcShallow) * longer;
+    return Math.min(tuning.switchArcMaxMeters, share * span);
+  }
+
+  /** Walking along the wall at pace (no destination yet), from rest. */
   private cruise(seconds: number): { x: number; v: number } {
-    const walking = seconds - this.tuning.switchBackSeconds;
-    if (walking <= 0) return { x: 0, v: 0 };
+    if (seconds <= 0) return { x: 0, v: 0 };
     const ramp = this.tuning.switchRampSeconds;
     const pace = this.pace;
-    if (walking < ramp) {
-      const u = walking / ramp;
+    if (seconds < ramp) {
+      const u = seconds / ramp;
       return { x: pace * ramp * (u ** 3 - u ** 4 / 2), v: pace * (3 * u ** 2 - 2 * u ** 3) };
     }
-    return { x: (pace * ramp) / 2 + pace * (walking - ramp), v: pace };
+    return { x: (pace * ramp) / 2 + pace * (seconds - ramp), v: pace };
   }
 }

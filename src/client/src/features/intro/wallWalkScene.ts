@@ -934,7 +934,7 @@ export class WallWalkScene {
     this.lastFrame = performance.now();
     // A switch carries on from as far as the 2D wall has stepped back.
     if (this.walk) {
-      this.scriptSeconds = Math.min(this.options.handoffSeconds?.() ?? 0, this.options.tuning.switchBackSeconds);
+      this.scriptSeconds = Math.min(this.options.handoffSeconds?.() ?? 0, this.options.tuning.switchFlatLeadSeconds);
       this.walk.liftFrom(this.scriptSeconds);
       this.applyPose(this.poseAt(this.scriptSeconds));
     }

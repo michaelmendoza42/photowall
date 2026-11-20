@@ -1137,6 +1137,12 @@ export function WallCanvas(props: WallCanvasProps): JSX.Element {
 			const rect = containerRef.current?.getBoundingClientRect();
 			applyZoom(nextZoom, { x: (rect?.width ?? 0) / 2, y: (rect?.height ?? 0) / 2 });
 		},
+		panBy: (dx: number) => {
+			const next = panBy(cameraRef.current, { dx, dy: 0 });
+			cameraRef.current = next;
+			publishCamera(next);
+			flushCamera();
+		},
 	};
 	const latestWalkSource = useRef(walkSource);
 	latestWalkSource.current = walkSource;

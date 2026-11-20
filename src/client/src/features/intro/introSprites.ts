@@ -26,8 +26,10 @@ export interface IntroWallSource {
   /** Adds what the 2D wall adds to each tile (frames, shadows, versions, featured). */
   decorate: (tile: PixiSceneTileInput) => PixiSceneTileInput;
   mediaSourceResolver?: WallMediaSourceResolver;
-  /** Zoom the 2D wall about the middle of the screen (a switch starts stepping back this way, before the 3D is up). */
+  /** Zoom the 2D wall about the middle of the screen (a switch starts its walk this way, before the 3D is up). */
   zoomAtCenter?: (zoom: number) => void;
+  /** Pan the 2D wall sideways by this many world units. */
+  panBy?: (dx: number) => void;
 }
 
 /** How much wall around the view to take, in screens: across (centered), and above and below its middle. */

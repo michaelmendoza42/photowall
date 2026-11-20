@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import type { WallSpacing } from '../../../../shared/api/curation.js';
-import { switchStepBackZoom, type SwitchDirection } from './introPath.js';
+import { endDistance, SwitchWalk, type SwitchDirection } from './introPath.js';
 import { introSprites, type IntroWallSource } from './introSprites.js';
 import { INTRO_TUNING } from './introTuning.js';
 import type { WallWalkScene, WalkWall } from './wallWalkScene.js';
@@ -145,17 +145,19 @@ export function WallWalkthrough({
   useEffect(() => {
     let cancelled = false;
     const cancels: Array<() => void> = [];
-    // A switch steps back on the 2D wall (zooming out about the middle, which
-    // on a flat wall looks exactly the same) from the moment it's picked,
-    // until the 3D is up to carry on from there.
-    let stepBack: { startedAt: number; zoom: number; seconds: number; frame: number } | null = null;
+    // A switch starts its walk on the 2D wall the moment it's picked: on a
+    // flat wall, stepping back is zooming out about the middle and moving
+    // along is panning. The 3D carries on from there once it's up.
+    let stepBack: { startedAt: number; zoom: number; seconds: number; frame: number; panned: number } | null = null;
     const stopStepBack = () => {
       if (stepBack) cancelAnimationFrame(stepBack.frame);
     };
     const restoreZoom = () => {
       if (!stepBack) return;
       stopStepBack();
-      callbacks.current.getSource()?.zoomAtCenter?.(stepBack.zoom);
+      const source = callbacks.current.getSource();
+      source?.zoomAtCenter?.(stepBack.zoom);
+      source?.panBy?.(-stepBack.panned);
       stepBack = null;
     };
     restoreZoomRef.current = restoreZoom;
@@ -163,12 +165,21 @@ export function WallWalkthrough({
       if (cancelled || !stageRef.current) return;
       setPhase('loading');
       const from = wallOf(source, request.kind === 'switch' ? request.direction : null);
-      if (request.kind === 'switch' && source.zoomAtCenter) {
-        const started = { startedAt: performance.now(), zoom: source.zoom, seconds: 0, frame: 0 };
+      if (request.kind === 'switch' && source.zoomAtCenter && source.panBy) {
+        const metersPerPx = INTRO_TUNING.endViewHeightMeters / source.viewport.height;
+        const walk = new SwitchWalk(request.direction, source.viewport.width * metersPerPx, INTRO_TUNING);
+        const end = endDistance(INTRO_TUNING);
+        const started = { startedAt: performance.now(), zoom: source.zoom, seconds: 0, frame: 0, panned: 0 };
         stepBack = started;
         const step = () => {
-          started.seconds = Math.min((performance.now() - started.startedAt) / 1000, INTRO_TUNING.switchBackSeconds);
-          callbacks.current.getSource()?.zoomAtCenter?.(started.zoom * switchStepBackZoom(started.seconds, INTRO_TUNING));
+          started.seconds = Math.min((performance.now() - started.startedAt) / 1000, INTRO_TUNING.switchFlatLeadSeconds);
+          const pose = walk.pose(started.seconds);
+          const wall = callbacks.current.getSource();
+          wall?.zoomAtCenter?.(started.zoom * (end / pose.z));
+          // Meters along the wall in the 2D wall's world units.
+          const panned = pose.x / (metersPerPx * started.zoom);
+          wall?.panBy?.(panned - started.panned);
+          started.panned = panned;
           started.frame = requestAnimationFrame(step);
         };
         started.frame = requestAnimationFrame(step);
