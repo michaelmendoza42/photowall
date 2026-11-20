@@ -63,7 +63,6 @@ import {
   withWorldBounds,
 } from '../../state/camera.js';
 import { INITIAL_LAYOUT } from '../../state/layout.js';
-import { DebugOverlay } from '../debug/DebugOverlay.js';
 import { readWallSpot, writeWallSpot, type WallSpot } from './wallSpot.js';
 import { FocusedPhotoLightbox } from '../modal/FocusedPhotoLightbox.js';
 import { PhotoEditor } from '../editor/PhotoEditor.js';
@@ -86,8 +85,6 @@ import {
 } from './WallScreens.js';
 import { deriveWallScreenState } from './wallScreenState.js';
 import {
-  INITIAL_DRAG_STATE,
-  type WallDragState,
   type WallStats,
 } from './WallCanvas.js';
 import { PhotoWallSurface } from './PhotoWallSurface.js';
@@ -135,7 +132,6 @@ export function WallShell(): JSX.Element {
   const [libraryRootError, setLibraryRootError] = useState<string | null>(null);
   const [camera, setCamera] = useState(INITIAL_CAMERA);
   const [wallStats, setWallStats] = useState<WallStats | null>(null);
-  const [dragState, setDragState] = useState<WallDragState>(INITIAL_DRAG_STATE);
   const [focusedPhoto, setFocusedPhoto] = useState(INITIAL_FOCUSED_PHOTO_STATE);
 
   const handlePhotoClose = useCallback(() => {
@@ -1030,7 +1026,6 @@ export function WallShell(): JSX.Element {
     onStatsChange: setWallStats,
     camera,
     onCameraChange: setCamera,
-    onDragStateChange: setDragState,
     onPhotoOpen: handlePhotoOpen,
     isModalOpen: focusedPhoto.photo !== null,
     focusNavigatorRef,
@@ -1165,19 +1160,6 @@ export function WallShell(): JSX.Element {
       )}
 
       {toast && <CurationToast toast={toast} onDismiss={dismissToast} />}
-
-      {import.meta.env.DEV && (
-        <DebugOverlay
-          screen={screen}
-          filters={filters}
-          camera={camera}
-          layout={layout}
-          status={statusQuery.data ?? null}
-          facets={facetsQuery.data ?? null}
-          wallStats={wallStats}
-          dragState={dragState}
-        />
-      )}
     </main>
   );
 }

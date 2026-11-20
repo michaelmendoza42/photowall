@@ -36,7 +36,7 @@ Single-package TypeScript app: `src/server` (Fastify), `src/client` (React + Vit
 - In production, `services/static-client.ts` serves `dist/client`.
 
 **Client wall** (`src/client/src/features/wall/`) is where most of the complexity lives:
-- `WallShell` orchestrates the wall. It picks between `SingleStreamWallView` (a looping/wrapping single stream) and `GroupedWallView` (album areas with signposts), and hosts the controls, debug overlay and `FocusedPhotoLightbox` modal.
+- `WallShell` orchestrates the wall. It picks between `SingleStreamWallView` (a looping/wrapping single stream) and `GroupedWallView` (album areas with signposts), and hosts the controls and `FocusedPhotoLightbox` modal.
 - Rendering is Pixi-first. `PixiWallSurface`/`pixiScene.ts` draw the tiles and `WallCanvas` handles input. A DOM hit-target bridge keeps hover/click/tap working. `textureScheduler.ts` and `mediaSourceResolver.ts` pick derivative tiers.
 - Layout is pure and unit-tested: `packer.ts`/`groupedPacker.ts`/`radialWall.ts` build the gapless and spaced packing, `galleryWall.ts` the framed wall (a gallery wall on a fine grid), `virtualization.ts`/`singleStreamRenderWindow.ts` handle windowing, and `dynamicLoading.ts`/`groupedLoading.ts` decide when to fetch the next page.
 - Input and motion have hooks and pure math kept separate: `dragGesture.ts`, `dragMomentum.ts` + `usePanMomentum.ts` (wheel/drag inertia), `useTouchPinchZoom.ts` and `useRafCameraPublisher.ts`. Camera state lives in `src/client/src/state/camera.ts`.

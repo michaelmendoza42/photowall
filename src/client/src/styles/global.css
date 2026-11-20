@@ -497,9 +497,15 @@ body {
 .focused-photo__curator {
 	position: absolute;
 	top: clamp(0.75rem, 2vw, 1.25rem);
-	right: calc(clamp(0.75rem, 2vw, 1.25rem) + 44px);
+	left: 50%;
+	transform: translateX(-50%);
 	display: flex;
+	flex-wrap: wrap;
+	justify-content: center;
 	gap: 0.4rem;
+	width: max-content;
+	/* Keep clear of the close button on both sides so the row stays centered. */
+	max-width: calc(100vw - 2 * (clamp(0.75rem, 2vw, 1.25rem) + 52px));
 	z-index: 1;
 }
 
@@ -1089,84 +1095,6 @@ button.album-tree__disclosure:focus-visible {
 .controls__link:disabled {
 	color: var(--pw-fg-quiet);
 	cursor: not-allowed;
-}
-
-/* ------------------------------------------------------------------ */
-/* Dev-only debug overlay                                             */
-/* ------------------------------------------------------------------ */
-
-.debug-overlay {
-	position: fixed;
-	right: 12px;
-	bottom: 12px;
-	min-width: 240px;
-	max-width: 320px;
-	padding: 0.65rem 0.8rem 0.75rem;
-	background: rgba(20, 17, 15, 0.92);
-	border: 1px solid var(--pw-rule);
-	font-family: var(--pw-font-mono);
-	font-size: 11px;
-	color: var(--pw-fg-muted);
-	/* Above the wall, below user-opened controls (50) and the focused-photo
-	   modal (100) so dev diagnostics never block real UI. */
-	z-index: 40;
-	pointer-events: auto;
-}
-
-.debug-overlay--collapsed {
-	min-width: auto;
-	padding: 0.4rem 0.55rem;
-}
-
-.debug-overlay__header {
-	display: flex;
-	align-items: center;
-	justify-content: space-between;
-	gap: 1rem;
-	color: var(--pw-fg);
-	letter-spacing: 0.15em;
-	text-transform: uppercase;
-	font-size: 10px;
-}
-
-.debug-overlay__toggle {
-	appearance: none;
-	background: transparent;
-	border: 1px solid var(--pw-rule);
-	color: var(--pw-fg-muted);
-	font: inherit;
-	font-size: 12px;
-	width: 22px;
-	height: 22px;
-	line-height: 1;
-	cursor: pointer;
-	padding: 0;
-}
-
-.debug-overlay__toggle:hover,
-.debug-overlay__toggle:focus-visible {
-	color: var(--pw-fg);
-	border-color: var(--pw-fg-muted);
-	outline: none;
-}
-
-.debug-overlay__body {
-	margin: 0.55rem 0 0;
-	display: grid;
-	grid-template-columns: max-content 1fr;
-	gap: 0.25rem 0.85rem;
-}
-
-.debug-overlay__body dt {
-	color: var(--pw-fg-quiet);
-	text-transform: lowercase;
-	letter-spacing: 0.05em;
-}
-
-.debug-overlay__body dd {
-	margin: 0;
-	word-break: break-all;
-	color: var(--pw-fg);
 }
 
 /* Curation undo toast */
