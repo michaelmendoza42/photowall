@@ -11,12 +11,6 @@ import {
 } from '../../hooks/useInfinitePhotos.js';
 import {
   useAlbumCuration,
-  useCurationSession,
-  useChooseCuratorPin,
-  useClearVipPin,
-  useCuratorLogin,
-  useCuratorLogout,
-  useSetVipPin,
   useMovePhoto,
   usePhotoEdit,
   useRescanLibrary,
@@ -43,7 +37,8 @@ import {
   type WallSpacing,
 } from '../../../../shared/api/curation.js';
 import { ApiError } from '../../api/http.js';
-import { leavePinRoute, type PinEntry } from '../../app/routes.js';
+import type { PinEntry } from '../../app/routes.js';
+import { useCuratorSession } from './shell/useCuratorSession.js';
 import { useShareLink } from './shell/useShareLink.js';
 import {
   effectiveWallDisplay,
@@ -138,10 +133,8 @@ export function WallShell({ pinEntryRoute, shareId }: WallShellProps): JSX.Eleme
     // back to the global wall.
     return parseActiveFilters(window.localStorage.getItem(ACTIVE_FILTERS_STORAGE_KEY));
   });
-  // The PIN form only appears on the unlisted curator and VIP routes,
-  // which open straight onto it.
-  const [pinEntry, setPinEntry] = useState(pinEntryRoute);
-  const [menuOpen, setMenuOpen] = useState(pinEntry !== null);
+  // The PIN routes open the menu straight onto the PIN form.
+  const [menuOpen, setMenuOpen] = useState(pinEntryRoute !== null);
   const [controlsError, setControlsError] = useState<string | null>(null);
   const [libraryRootError, setLibraryRootError] = useState<string | null>(null);
   const [camera, setCamera] = useState(INITIAL_CAMERA);
@@ -192,9 +185,8 @@ export function WallShell({ pinEntryRoute, shareId }: WallShellProps): JSX.Eleme
   // A saved snapshot is enough to show the wall; a background rescan
   // doesn't need to finish first.
   const hasSnapshot = Boolean(statusQuery.data?.snapshotId);
-  const sessionQuery = useCurationSession();
-  const session = sessionQuery.data ?? null;
-  const isCurator = session?.curator === true;
+  const curator = useCuratorSession({ pinEntryRoute, setControlsError });
+  const { session, isCurator, canCurate, guestView } = curator;
   // Wall spacing and photo-view frames: the curator's defaults, unless this
   // viewer chose otherwise (remembered on this browser).
   const [displayPreference, setDisplayPreference] = useState(() => readWallDisplayPreference());
@@ -203,11 +195,6 @@ export function WallShell({ pinEntryRoute, shareId }: WallShellProps): JSX.Eleme
     setDisplayPreference(next);
     writeWallDisplayPreference(next);
   }, []);
-  // The curator can preview the wall as a guest sees it while keeping
-  // every curator tool. Remembered on this browser.
-  const [previewAsGuest, setPreviewAsGuest] = useState(() => readGuestPreview());
-  const guestView = isCurator && session?.enabled === true && previewAsGuest;
-  const canCurate = isCurator && session?.enabled === true;
   // The curator's own menu, and its review settings (scope and hiding
   // processed photos are remembered on this browser).
   const [curatorMenuOpen, setCuratorMenuOpen] = useState(false);
@@ -219,26 +206,13 @@ export function WallShell({ pinEntryRoute, shareId }: WallShellProps): JSX.Eleme
   );
   // Flag mode: clicking a photo on the wall flags it for review instead of opening it.
   const [flagMode, setFlagMode] = useState(false);
-  const handleGuestPreviewChange = useCallback((on: boolean) => {
-    setPreviewAsGuest(on);
-    try {
-      window.localStorage.setItem(GUEST_PREVIEW_STORAGE_KEY, on ? '1' : '0');
-    } catch {
-      // Private mode or blocked storage: the switch still works this visit.
-    }
-  }, []);
   // The wall uses the guest's facets while previewing; the album tree
   // keeps the curator's own, so closed albums can still be opened.
   const facetsQuery = useLibraryFacets(hasSnapshot, guestView);
   const curatorFacetsQuery = useLibraryFacets(hasSnapshot && guestView, false);
   const treeFacets = guestView ? curatorFacetsQuery.data : facetsQuery.data;
   const albumsQuery = useAlbumCuration(isCurator);
-  const curatorLogin = useCuratorLogin();
-  const choosePin = useChooseCuratorPin();
-  const curatorLogout = useCuratorLogout();
-  const setVipPin = useSetVipPin();
   const setDisplayDefaults = useSetDisplayDefaults();
-  const clearVipPin = useClearVipPin();
   const setAlbumDisplay = useSetAlbumDisplay();
   const setDefaultView = useSetDefaultView();
   const movePhoto = useMovePhoto();
@@ -631,66 +605,6 @@ export function WallShell({ pinEntryRoute, shareId }: WallShellProps): JSX.Eleme
     [updateLibraryRoot],
   );
 
-  // Once unlocked, leave the PIN route so a reload is the plain wall.
-  const isVip = session?.vip === true;
-  useEffect(() => {
-    if (pinEntry === null || !(isCurator || isVip)) return;
-    setPinEntry(null);
-    leavePinRoute();
-  }, [pinEntry, isCurator, isVip]);
-
-  const handleLogin = useCallback(
-    (pin: string) => {
-      setControlsError(null);
-      curatorLogin.mutate(pin, {
-        onError: (err) =>
-          setControlsError(
-            err.message === 'pin_invalid' ? 'That PIN is not right.' : `Could not unlock: ${err.message}`,
-          ),
-      });
-    },
-    [curatorLogin],
-  );
-
-  const handleChoosePin = useCallback(
-    (pin: string, code: string) => {
-      setControlsError(null);
-      choosePin.mutate(
-        { pin, code },
-        {
-          onError: (err) =>
-            setControlsError(
-              err.message === 'setup_code_invalid'
-                ? 'That setup code is not right.'
-                : `Could not set the PIN: ${err.message}`,
-            ),
-        },
-      );
-    },
-    [choosePin],
-  );
-
-  const handleLogout = useCallback(() => {
-    setControlsError(null);
-    curatorLogout.mutate(undefined, {
-      onError: (err) => setControlsError(`Could not lock: ${err.message}`),
-    });
-  }, [curatorLogout]);
-
-  const handleSetVipPin = useCallback(
-    (pin: string | null) => {
-      setControlsError(null);
-      const onError = (err: Error) =>
-        setControlsError(
-          err.message === 'vip_pin_invalid'
-            ? 'The VIP PIN needs 4 or more characters.'
-            : `Could not change the VIP PIN: ${err.message}`,
-        );
-      if (pin === null) clearVipPin.mutate(undefined, { onError });
-      else setVipPin.mutate(pin, { onError });
-    },
-    [setVipPin, clearVipPin],
-  );
 
   const handleSetDisplay = useCallback(
     (folder: string, onDisplay: boolean) => {
@@ -1290,14 +1204,14 @@ export function WallShell({ pinEntryRoute, shareId }: WallShellProps): JSX.Eleme
         curation={{
           session,
           albums: albumsQuery.data ?? null,
-          onLogin: handleLogin,
-          onChoosePin: handleChoosePin,
-          onLogout: handleLogout,
+          onLogin: curator.onLogin,
+          onChoosePin: curator.onChoosePin,
+          onLogout: curator.onLogout,
           onSetDisplay: handleSetDisplay,
           onToggleDefault: handleToggleDefault,
           onToggleDefaultStarred: handleToggleDefaultStarred,
-          pinEntry,
-          loginPending: curatorLogin.isPending || choosePin.isPending,
+          pinEntry: curator.pinEntry,
+          loginPending: curator.loginPending,
         }}
         share={share}
         wall={{
@@ -1320,13 +1234,13 @@ export function WallShell({ pinEntryRoute, shareId }: WallShellProps): JSX.Eleme
             setMenuOpen(false);
           }}
           session={session}
-          onLogout={handleLogout}
-          onSetVipPin={handleSetVipPin}
-          vipPinPending={setVipPin.isPending || clearVipPin.isPending}
+          onLogout={curator.onLogout}
+          onSetVipPin={curator.onSetVipPin}
+          vipPinPending={curator.vipPinPending}
           onRescan={handleRescan}
           rescanPending={rescanLibrary.isPending}
           previewAsGuest={guestView}
-          onPreviewAsGuestChange={handleGuestPreviewChange}
+          onPreviewAsGuestChange={curator.onGuestPreviewChange}
           onSetDisplayDefaults={(next) =>
             setDisplayDefaults.mutate(next, {
               onError: (err) =>
@@ -1425,7 +1339,7 @@ export function WallShell({ pinEntryRoute, shareId }: WallShellProps): JSX.Eleme
           type="button"
           className="guest-preview-badge"
           data-testid="guest-preview-badge"
-          onClick={() => handleGuestPreviewChange(false)}
+          onClick={() => curator.onGuestPreviewChange(false)}
           title="The wall shows what guests see. Click to go back to your full view."
         >
           Previewing as guest · Exit
@@ -1437,7 +1351,6 @@ export function WallShell({ pinEntryRoute, shareId }: WallShellProps): JSX.Eleme
   );
 }
 
-const GUEST_PREVIEW_STORAGE_KEY = 'photo-wall.preview-as-guest';
 const REVIEW_SCOPE_STORAGE_KEY = 'photo-wall.review-scope';
 const HIDE_PROCESSED_STORAGE_KEY = 'photo-wall.hide-processed';
 
@@ -1482,14 +1395,6 @@ function featuredConflictPhoto(err: unknown): PhotoQueryRecord | null {
 const UNPICKED_FRAME: PhotoFrame = { frame: 'random', mat: 'frame' };
 const SPACING_FADE_OUT_MS = 150;
 const SPACING_FADE_IN_MS = 200;
-
-function readGuestPreview(): boolean {
-  try {
-    return window.localStorage.getItem(GUEST_PREVIEW_STORAGE_KEY) === '1';
-  } catch {
-    return false;
-  }
-}
 
 /**
  * The shell's screen-state derivation only needs a snapshot of the
