@@ -15,7 +15,7 @@ npx vitest run -t "name substring"                                            # 
 npm run test:browser       # Playwright; webServer runs fixtures:generate + build + start on :5176
 npx playwright test playwright/wheel-momentum.spec.ts --project=chromium-desktop   # one spec
 npm run build && npm start # production build (dist/client + dist/server) and run
-npm run curation:reconcile # after moving library folders on disk: re-key stars/private/edits/albums/shares (dry run; add -- --apply)
+npm run curation:reconcile # after moving library folders on disk: re-key every path-keyed curation file (dry run; add -- --apply)
 npm run viz:packer         # packer visualizer on :5202: the framed wall step by step, seams and measures (library albums via VIZ_API, default :5200)
 npm run report:packer      # the visualizer's measures over a fixed set of walls, with a score to compare packer changes by
 ```
