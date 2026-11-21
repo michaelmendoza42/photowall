@@ -43,6 +43,7 @@ import {
   type CurationService,
 } from '../curation/service.js';
 import type { ShareService } from '../curation/shares.js';
+import { logoutCookies, roleOf, sessionCookie } from './curation-role.js';
 import type { AlbumSettings } from '../curation/storage.js';
 import type { PhotoEditResponse } from '../../shared/api/curation.js';
 import { PhotoEditRequestSchema, type PhotoCameraResponse } from '../../shared/api/edits.js';
@@ -57,14 +58,15 @@ export async function registerCurationRoutes(
   deps: { curation: CurationService; library: LibraryService; shares: ShareService },
 ): Promise<void> {
   const { curation, library, shares } = deps;
+  const auth = curation.auth;
 
   const sessionView = (request: FastifyRequest): CurationSessionResponse => {
-    const role = curation.roleOf(request);
+    const role = roleOf(auth, request);
     return {
       enabled: curation.enabled,
       curator: role === 'curator',
       vip: role === 'vip',
-      vipPinSet: role === 'curator' && curation.vipPinSet,
+      vipPinSet: role === 'curator' && auth.vipPinSet,
       libraryWrites: curation.libraryWrites,
       display: curation.getSettings()?.display ?? DEFAULT_WALL_DISPLAY,
     };
@@ -76,7 +78,7 @@ export async function registerCurationRoutes(
       sendError(reply, 404, { error: 'curation_disabled' });
       return false;
     }
-    if (curation.roleOf(request) !== 'curator') {
+    if (roleOf(auth, request) !== 'curator') {
       sendError(reply, 403, { error: 'curator_required' });
       return false;
     }
@@ -88,17 +90,17 @@ export async function registerCurationRoutes(
   app.post(CURATION_SESSION_PATH, async (request, reply) => {
     if (!curation.enabled) return sendError(reply, 404, { error: 'curation_disabled' });
     const body = CurationLoginRequestSchema.safeParse(request.body);
-    const session = body.success ? await curation.login(body.data.pin) : null;
+    const session = body.success ? await auth.login(body.data.pin) : null;
     if (!session) {
       await new Promise((resolve) => setTimeout(resolve, WRONG_PIN_DELAY_MS));
       return sendError(reply, 401, { error: 'pin_invalid' });
     }
-    reply.header('Set-Cookie', session.cookie);
+    reply.header('Set-Cookie', sessionCookie(session.role, session.token));
     return {
       enabled: true,
       curator: session.role === 'curator',
       vip: session.role === 'vip',
-      vipPinSet: session.role === 'curator' && curation.vipPinSet,
+      vipPinSet: session.role === 'curator' && auth.vipPinSet,
       libraryWrites: curation.libraryWrites,
       display: curation.getSettings()?.display ?? DEFAULT_WALL_DISPLAY,
     } satisfies CurationSessionResponse;
@@ -108,14 +110,14 @@ export async function registerCurationRoutes(
   app.post(CURATION_PIN_PATH, async (request, reply) => {
     const body = ChoosePinRequestSchema.safeParse(request.body);
     if (!body.success) return sendError(reply, 400, { error: 'pin_invalid' });
-    const cookie = await curation.choosePin(body.data.pin, body.data.code);
-    if (cookie === 'already_set') return sendError(reply, 409, { error: 'pin_already_set' });
-    if (cookie === 'code_invalid') {
+    const chosen = await auth.choosePin(body.data.pin, body.data.code);
+    if (chosen === 'already_set') return sendError(reply, 409, { error: 'pin_already_set' });
+    if (chosen === 'code_invalid') {
       await new Promise((resolve) => setTimeout(resolve, WRONG_PIN_DELAY_MS));
       return sendError(reply, 401, { error: 'setup_code_invalid' });
     }
     request.log.info('curator PIN chosen');
-    reply.header('Set-Cookie', cookie);
+    reply.header('Set-Cookie', sessionCookie('curator', chosen.token));
     return {
       enabled: true,
       curator: true,
@@ -127,7 +129,7 @@ export async function registerCurationRoutes(
   });
 
   app.delete(CURATION_SESSION_PATH, async (request, reply) => {
-    reply.header('Set-Cookie', curation.logoutCookies());
+    reply.header('Set-Cookie', logoutCookies());
     return { ...sessionView(request), curator: false, vip: false, vipPinSet: false };
   });
 
@@ -136,7 +138,7 @@ export async function registerCurationRoutes(
     if (!requireCurator(request, reply)) return reply;
     const body = VipPinRequestSchema.safeParse(request.body);
     if (!body.success) return sendError(reply, 400, { error: 'vip_pin_invalid' });
-    const result = await curation.setVipPin(body.data.pin);
+    const result = await auth.setVipPin(body.data.pin);
     if (result === 'same_as_curator') {
       return sendError(reply, 409, {
         error: 'vip_pin_invalid',
@@ -149,7 +151,7 @@ export async function registerCurationRoutes(
 
   app.delete(CURATION_VIP_PIN_PATH, async (request, reply) => {
     if (!requireCurator(request, reply)) return reply;
-    await curation.clearVipPin();
+    await auth.clearVipPin();
     request.log.info('VIP PIN turned off');
     return sessionView(request);
   });

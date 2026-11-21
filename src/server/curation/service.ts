@@ -1,10 +1,6 @@
-import { createHmac, timingSafeEqual } from 'node:crypto';
 import { promises as fs } from 'node:fs';
-import type { FastifyRequest } from 'fastify';
 import {
   isInHiddenFolder,
-  VIEW_AS_GUEST,
-  VIEW_AS_HEADER,
   type FrameChoice,
   type FrameMat,
   type PhotoFrame,
@@ -22,6 +18,7 @@ import {
   writeEdits,
   type EditedPhotoRecord,
 } from './edits.js';
+import { CurationAuth } from './auth.js';
 import { buildCatalog, updateDisplay, type Catalog, type CurationRole } from './catalog.js';
 import {
   hiddenDestinationDir,
@@ -32,14 +29,7 @@ import {
 import {
   appendMoveLog,
   ensureCurationPaths,
-  createSetupCode,
-  pinMatchesHash,
-  readPinHash,
-  removeVipPin,
-  removeSetupCode,
-  writePinHash,
   readAlbumSettings,
-  readOrCreateSessionSecret,
   readPhotoFlag,
   readPhotoFrames,
   writePhotoFrames,
@@ -54,13 +44,9 @@ import {
   type CurationPaths,
 } from './storage.js';
 
-export const CURATOR_COOKIE = 'photo_wall_curator';
-/** Marks an authorized guest's browser; valid until the VIP PIN changes. */
-export const VIP_COOKIE = 'photo_wall_vip';
 const PHOTO_FLAGS: readonly PhotoFlag[] = ['starred', 'private', 'featured', 'reviewed', 'flagged'];
 /** How often, at most, a request checks albums.json for changes from another server. */
 const SETTINGS_CHECK_MS = 1000;
-const SESSION_MAX_AGE_S = 60 * 60 * 24 * 365;
 
 export class CurationActionError extends Error {
   constructor(
@@ -90,21 +76,17 @@ export interface CurationServiceOptions {
 }
 
 /**
- * Owns curation settings, curator sessions and photo moves. Routes ask
- * it for the catalog a request may see.
+ * Owns curation settings and photo moves, and builds the catalog a role
+ * may see. Who holds which role is `auth`'s business.
  */
 export class CurationService {
   private paths: CurationPaths | null = null;
+  private authority: CurationAuth | null = null;
   private settings: AlbumSettings | null = null;
-  private secret = '';
   private queue: Promise<unknown> = Promise.resolve();
   private catalogCache = new Map<string, Catalog>();
   private settingsMtimeMs: number | null = null;
-  private pinHash: string | null = null;
-  private vipPinHash: string | null = null;
-  private vipPinMtimeMs: number | null = null;
   private libraryWritable = false;
-  private setupCode: string | null = null;
   private lastSettingsCheck = 0;
   private edits = new Map<string, PhotoEdit>();
   private editsMtimeMs: number | null = null;
@@ -142,12 +124,8 @@ export class CurationService {
     for (const flag of PHOTO_FLAGS) await this.reloadFlag(flag);
     await this.reloadPhotoFrames();
     await this.reloadReviewMeasures();
-    this.secret = await readOrCreateSessionSecret(this.paths);
-    this.pinHash = await readPinHash(this.paths);
-    await this.reloadVipPin();
-    // No PIN yet: whoever chooses it must show this code, which only
-    // someone with access to the server's log or files can read.
-    this.setupCode = this.enabled ? null : await createSetupCode(this.paths);
+    this.authority = new CurationAuth(this.paths, this.options.curatorPin, () => this.catalogCache.clear());
+    await this.authority.initialize();
     this.libraryWritable = await fs
       .access(this.options.library.getLibraryRoot(), fs.constants.W_OK)
       .then(() => true, () => false);
@@ -172,82 +150,24 @@ export class CurationService {
     if ((await statMtime(this.getPaths().framesFile)) !== this.photoFramesMtimeMs) {
       await this.reloadPhotoFrames();
     }
-    if ((await statMtime(this.getPaths().vipPinFile)) !== this.vipPinMtimeMs) {
-      await this.reloadVipPin();
-    }
+    await this.auth.refresh();
     if ((await statMtime(this.getPaths().reviewScanFile)) !== this.reviewMeasuresMtimeMs) {
       await this.reloadReviewMeasures();
     }
   }
 
+  /** Curator PIN, VIP PIN and session tokens. */
+  get auth(): CurationAuth {
+    if (!this.authority) throw new Error('CurationService.initialize must be called first');
+    return this.authority;
+  }
+
   get enabled(): boolean {
-    return this.options.curatorPin !== null || this.pinHash !== null;
+    return this.auth.enabled;
   }
 
   get libraryWrites(): boolean {
     return this.enabled && this.options.libraryWrites && this.libraryWritable;
-  }
-
-  /** The one-time setup code while no PIN exists, else null. */
-  getSetupCode(): string | null {
-    return this.enabled ? null : this.setupCode;
-  }
-
-  /**
-   * Choose the curator PIN on a server that has none yet, proving access
-   * with the setup code. Returns the session cookie, 'already_set', or
-   * 'code_invalid'.
-   */
-  async choosePin(
-    pin: string,
-    code: string,
-  ): Promise<string | 'already_set' | 'code_invalid'> {
-    return this.serialize(async () => {
-      this.pinHash = await readPinHash(this.getPaths());
-      if (this.enabled) return 'already_set';
-      if (!this.setupCode || !safeEqual(code.trim(), this.setupCode)) return 'code_invalid';
-      this.pinHash = await writePinHash(this.getPaths(), pin.trim());
-      this.setupCode = null;
-      await removeSetupCode(this.getPaths());
-      this.catalogCache.clear();
-      return serializeCookie(CURATOR_COOKIE, this.sessionToken(), SESSION_MAX_AGE_S);
-    });
-  }
-
-  /** A VIP PIN is set, so guests can become authorized. */
-  get vipPinSet(): boolean {
-    return this.enabled && this.vipPinHash !== null;
-  }
-
-  /**
-   * Set or change the VIP PIN. Every browser authorized with the old
-   * one is signed out, since its cookie was signed with the old hash.
-   */
-  setVipPin(pin: string): Promise<'ok' | 'same_as_curator'> {
-    return this.serialize(async () => {
-      const entered = pin.trim();
-      if (await this.matchesCuratorPin(entered)) return 'same_as_curator';
-      this.vipPinHash = await writePinHash(this.getPaths(), entered, this.getPaths().vipPinFile);
-      this.vipPinMtimeMs = await statMtime(this.getPaths().vipPinFile);
-      this.catalogCache.clear();
-      return 'ok';
-    });
-  }
-
-  /** Turn authorized guests off, signing every one of them out. */
-  clearVipPin(): Promise<void> {
-    return this.serialize(async () => {
-      await removeVipPin(this.getPaths());
-      this.vipPinHash = null;
-      this.vipPinMtimeMs = null;
-      this.catalogCache.clear();
-    });
-  }
-
-  private async reloadVipPin(): Promise<void> {
-    const paths = this.getPaths();
-    this.vipPinMtimeMs = await statMtime(paths.vipPinFile);
-    this.vipPinHash = await readPinHash(paths, paths.vipPinFile);
   }
 
   getPaths(): CurationPaths {
@@ -258,62 +178,6 @@ export class CurationService {
   /** Album settings while curation is on, else null. */
   getSettings(): AlbumSettings | null {
     return this.enabled ? this.settings : null;
-  }
-
-  roleOf(request: FastifyRequest): CurationRole {
-    if (!this.enabled) return 'viewer';
-    const token = readCookie(request.headers.cookie, CURATOR_COOKIE);
-    if (token !== null && safeEqual(token, this.sessionToken())) return 'curator';
-    const vipToken = this.vipToken();
-    const vip = readCookie(request.headers.cookie, VIP_COOKIE);
-    return vipToken !== null && vip !== null && safeEqual(vip, vipToken)
-      ? 'vip'
-      : 'viewer';
-  }
-
-  /**
-   * Whose view of the library a request gets: a curator previewing as a
-   * guest sees the guest catalog, with curator permissions unchanged.
-   */
-  viewRoleOf(request: FastifyRequest): CurationRole {
-    const role = this.roleOf(request);
-    return role === 'curator' && request.headers[VIEW_AS_HEADER] === VIEW_AS_GUEST
-      ? 'viewer'
-      : role;
-  }
-
-  /**
-   * The role and session cookie a PIN earns: the curator PIN makes a
-   * curator, the VIP PIN an authorized guest. Null for a wrong PIN.
-   */
-  async login(pin: string): Promise<{ role: 'curator' | 'vip'; cookie: string } | null> {
-    const entered = pin.trim();
-    if (await this.matchesCuratorPin(entered)) {
-      return {
-        role: 'curator',
-        cookie: serializeCookie(CURATOR_COOKIE, this.sessionToken(), SESSION_MAX_AGE_S),
-      };
-    }
-    const vipToken = this.vipToken();
-    if (vipToken !== null && (await pinMatchesHash(entered, this.vipPinHash!))) {
-      return {
-        role: 'vip',
-        cookie: serializeCookie(VIP_COOKIE, vipToken, SESSION_MAX_AGE_S),
-      };
-    }
-    return null;
-  }
-
-  /** Clears both sessions: Lock and Sign out end whichever this browser has. */
-  logoutCookies(): string[] {
-    return [serializeCookie(CURATOR_COOKIE, '', 0), serializeCookie(VIP_COOKIE, '', 0)];
-  }
-
-  private async matchesCuratorPin(entered: string): Promise<boolean> {
-    const envPin = this.options.curatorPin;
-    return envPin !== null
-      ? safeEqual(entered, envPin)
-      : this.pinHash !== null && (await pinMatchesHash(entered, this.pinHash));
   }
 
   catalogFor(role: CurationRole): Catalog | null {
@@ -776,19 +640,6 @@ export class CurationService {
     return result;
   }
 
-  private sessionToken(): string {
-    return createHmac('sha256', this.secret)
-      .update(this.options.curatorPin ?? this.pinHash ?? '')
-      .digest('base64url');
-  }
-
-  /** Signed with the VIP PIN's hash, so changing the PIN revokes it. */
-  private vipToken(): string | null {
-    if (!this.vipPinSet) return null;
-    return createHmac('sha256', this.secret)
-      .update(`vip:${this.vipPinHash}`)
-      .digest('base64url');
-  }
 }
 
 export { PhotoMoveError };
@@ -810,23 +661,4 @@ async function statMtime(file: string): Promise<number | null> {
   } catch {
     return null;
   }
-}
-
-function safeEqual(a: string, b: string): boolean {
-  const left = Buffer.from(a);
-  const right = Buffer.from(b);
-  return left.length === right.length && timingSafeEqual(left, right);
-}
-
-function readCookie(header: string | undefined, name: string): string | null {
-  if (!header) return null;
-  for (const part of header.split(';')) {
-    const [key, ...rest] = part.trim().split('=');
-    if (key === name) return decodeURIComponent(rest.join('='));
-  }
-  return null;
-}
-
-function serializeCookie(name: string, value: string, maxAgeSeconds: number): string {
-  return `${name}=${encodeURIComponent(value)}; Path=/; HttpOnly; SameSite=Strict; Max-Age=${maxAgeSeconds}`;
 }

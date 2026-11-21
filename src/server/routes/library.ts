@@ -13,6 +13,7 @@ import type { LibraryService } from '../snapshots/library-service.js';
 import type { CurationService } from '../curation/service.js';
 import { DataRootError } from '../snapshots/storage.js';
 import { LibraryRootError } from '../snapshots/library-service.js';
+import { roleOf, viewRoleOf } from './curation-role.js';
 
 export async function registerLibraryRoutes(
   app: FastifyInstance,
@@ -30,7 +31,7 @@ export async function registerLibraryRoutes(
       reply,
     ): Promise<LibraryStatusResponse | FastifyReply> => {
       // With curation on, only the curator may repoint the library.
-      if (curation.enabled && curation.roleOf(req) !== 'curator') {
+      if (curation.enabled && roleOf(curation.auth, req) !== 'curator') {
         return reply.code(403).send({ error: 'curator_required' });
       }
       const body = (req.body ?? null) as Partial<LibraryRootUpdateRequest> | null;
@@ -65,7 +66,7 @@ export async function registerLibraryRoutes(
   app.get(LIBRARY_FACETS_PATH, async (req): Promise<LibraryFacetsResponse> => {
     const active = service.getActiveSnapshot();
     // Facets cover only what this visitor can see.
-    const catalog = curation.catalogFor(curation.viewRoleOf(req));
+    const catalog = curation.catalogFor(viewRoleOf(curation.auth, req));
     return {
       schemaVersion: SNAPSHOT_SCHEMA_VERSION,
       snapshotId: active?.snapshotId ?? null,

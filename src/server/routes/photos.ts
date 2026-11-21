@@ -16,6 +16,7 @@ import {
 } from '../curation/catalog.js';
 import { decodeCursor, encodeCursor } from '../query/cursor.js';
 import { matchesFilters, slicePhotoPage } from '../query/photos.js';
+import { viewRoleOf } from './curation-role.js';
 
 export async function registerPhotoRoutes(
   app: FastifyInstance,
@@ -41,7 +42,7 @@ export async function registerPhotoRoutes(
       const params = parsed.data;
 
       const snapshot = deps.library.getActiveSnapshot();
-      const catalog = deps.curation.catalogFor(deps.curation.viewRoleOf(request));
+      const catalog = deps.curation.catalogFor(viewRoleOf(deps.curation.auth, request));
       if (!snapshot || !catalog) {
         // No snapshot means there's nothing for a cursor to resume
         // against either, so failing fast is correct.
@@ -78,7 +79,7 @@ export async function registerPhotoRoutes(
 
       // Only the curator's own catalog carries review state to filter on.
       const unprocessedOnly =
-        params.unprocessed !== undefined && deps.curation.viewRoleOf(request) === 'curator';
+        params.unprocessed !== undefined && viewRoleOf(deps.curation.auth, request) === 'curator';
       const selection = resolved.starred
         ? { photos: withStarred(catalog, resolved), filters: NO_FILTERS }
         : { photos: catalog.photos, filters: resolved };

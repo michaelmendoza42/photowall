@@ -115,7 +115,7 @@ async function main(): Promise<void> {
     }
     throw error;
   }
-  const setupCode = curationService.getSetupCode();
+  const setupCode = curationService.auth.getSetupCode();
   if (setupCode) {
     app.log.warn(
       { setupCode, setupCodeFile: curationService.getPaths().setupCodeFile },

@@ -18,6 +18,7 @@ import { toQueryRecord } from '../query/photos.js';
 import { DETECTOR_VERSION } from '../review/detect.js';
 import type { ReviewScanner } from '../review/scanner.js';
 import { selectedPhotos } from './photos.js';
+import { roleOf } from './curation-role.js';
 
 /**
  * Review: the scan (started only by the curator), the queue it feeds,
@@ -34,7 +35,7 @@ export async function registerReviewRoutes(
       sendError(reply, 404, { error: 'curation_disabled' });
       return false;
     }
-    if (curation.roleOf(request) !== 'curator') {
+    if (roleOf(curation.auth, request) !== 'curator') {
       sendError(reply, 403, { error: 'curator_required' });
       return false;
     }

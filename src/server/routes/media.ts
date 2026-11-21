@@ -19,6 +19,7 @@ import {
   type MediaDiagnosticReason,
 } from '../media/media-diagnostics.js';
 import { registerMediaDiagnosticsRoute } from './media-diagnostics.js';
+import { roleOf } from './curation-role.js';
 
 const ParamsSchema = z.object({
   photoId: z.string().min(1),
@@ -88,7 +89,7 @@ export async function registerMediaRoutes(
       }
 
       // Photos this visitor can't see (in storage or hidden) don't exist for them.
-      const role = deps.curation.roleOf(request);
+      const role = roleOf(deps.curation.auth, request);
       const catalog = deps.curation.catalogFor(role);
       const photo = catalog?.byId.get(params.data.photoId);
       if (!photo) {

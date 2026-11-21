@@ -918,9 +918,9 @@ describe('curation routes', () => {
     });
     await restarted.initialize();
     expect(restarted.enabled).toBe(true);
-    expect(restarted.getSetupCode()).toBeNull();
-    expect(await restarted.login('1357')).not.toBeNull();
-    expect(await restarted.login('2468')).toBeNull();
+    expect(restarted.auth.getSetupCode()).toBeNull();
+    expect(await restarted.auth.login('1357')).not.toBeNull();
+    expect(await restarted.auth.login('2468')).toBeNull();
   });
 
   it('refuses to move photos unless library writes are on', async () => {
