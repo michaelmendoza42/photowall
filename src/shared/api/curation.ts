@@ -240,7 +240,7 @@ export interface PhotoFeaturedConflictResponse {
 }
 
 export interface PhotoMoveResponse {
-  /** The photo at its new location (its id changes with its path). */
+  /** The photo at its new location; it keeps its id. */
   photo: PhotoQueryRecord;
   snapshotId: string;
 }

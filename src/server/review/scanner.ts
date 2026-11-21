@@ -86,7 +86,7 @@ export class ReviewScanner {
     const { library, curation, derivatives, logger } = this.options;
     logger?.info?.({ photos: photos.length }, 'review scan started');
     const pool = Array.from({ length: Math.max(1, this.options.workers ?? 2) }, () => new DetectWorker());
-    const pending: [string, ReviewMeasures & { source: string }][] = [];
+    const pending: [PhotoRecord, ReviewMeasures & { source: string }][] = [];
     const save = async () => {
       if (pending.length === 0) return;
       const batch = pending.splice(0);
@@ -115,7 +115,7 @@ export class ReviewScanner {
               const focal35 = (await readFocal35(source.absolutePath).catch(() => null)) ?? DEFAULT_FOCAL35;
               const measures = await worker.measure(outcome.filePath, focal35);
               if (!live()) return;
-              pending.push([photo.relativePath, { ...measures, source: `${photo.mtimeMs}:${photo.fileSize}` }]);
+              pending.push([photo, { ...measures, source: `${photo.mtimeMs}:${photo.fileSize}` }]);
             } catch (err) {
               if (!live()) return;
               // A dead thread would fail every photo after it: stop the scan instead.

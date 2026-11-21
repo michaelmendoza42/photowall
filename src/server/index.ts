@@ -102,6 +102,7 @@ async function main(): Promise<void> {
     curationRoot,
     curatorPin: config.curatorPin,
     libraryWrites: config.libraryWrites,
+    log: (message, detail) => app.log.info(detail ?? {}, message),
   });
   try {
     await curationService.initialize();
@@ -123,7 +124,7 @@ async function main(): Promise<void> {
     );
   }
   const shareService = new ShareService(curationService.getPaths().sharesDir);
-  // Another server sharing the curation folder may have changed settings.
+  // Another process (a second server, or a script) may have changed curation.
   app.addHook('onRequest', async () => {
     await curationService.refreshIfChanged().catch((err) =>
       app.log.warn({ err }, 'could not re-read curation settings'),
@@ -164,7 +165,7 @@ async function main(): Promise<void> {
   const derivativeWarmer = new DerivativeWarmer({
     derivatives: derivativeService,
     logger: app.log,
-    editFor: (relativePath) => curationService.editFor(relativePath),
+    editFor: (photoId) => curationService.editFor(photoId),
   });
   const startWarmUp = (snapshot: PersistedSnapshot) => {
     if (!config.prewarmDerivatives) return;

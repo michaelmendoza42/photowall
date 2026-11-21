@@ -47,34 +47,34 @@ export function buildCatalog(input: {
   /** null when curation is off. */
   settings: AlbumSettings | null;
   role: CurationRole;
-  /** Paths of starred photos; ignored when curation is off. */
-  starredPaths?: ReadonlySet<string>;
-  /** Paths of private photos, which guests never see; ignored when curation is off. */
-  privatePaths?: ReadonlySet<string>;
-  /** Paths of featured photos, one per album; ignored when curation is off. */
-  featuredPaths?: ReadonlySet<string>;
-  /** Frames and mats the curator picked, by path; ignored when curation is off. */
+  /** Ids of starred photos; ignored when curation is off. */
+  starredIds?: ReadonlySet<string>;
+  /** Ids of private photos, which guests never see; ignored when curation is off. */
+  privateIds?: ReadonlySet<string>;
+  /** Ids of featured photos, one per album; ignored when curation is off. */
+  featuredIds?: ReadonlySet<string>;
+  /** Frames and mats the curator picked, by photo id; ignored when curation is off. */
   photoFrames?: ReadonlyMap<string, PhotoFrame>;
   /** A photo's review state; only the curator's catalog carries it. */
   reviewFor?: (photo: CatalogPhoto) => PhotoReviewState | undefined;
 }): Catalog {
   const { settings, role } = input;
   const none = new Set<string>();
-  const starredPaths = settings ? (input.starredPaths ?? none) : none;
-  const privatePaths = settings ? (input.privatePaths ?? none) : none;
-  const featuredPaths = settings ? (input.featuredPaths ?? none) : none;
+  const starredIds = settings ? (input.starredIds ?? none) : none;
+  const privateIds = settings ? (input.privateIds ?? none) : none;
+  const featuredIds = settings ? (input.featuredIds ?? none) : none;
   const photoFrames = settings ? (input.photoFrames ?? new Map<string, PhotoFrame>()) : new Map<string, PhotoFrame>();
   const all: readonly CatalogPhoto[] =
-    starredPaths.size === 0 &&
-    privatePaths.size === 0 &&
-    featuredPaths.size === 0 &&
+    starredIds.size === 0 &&
+    privateIds.size === 0 &&
+    featuredIds.size === 0 &&
     photoFrames.size === 0
       ? input.snapshot.photos
       : input.snapshot.photos.map((photo) => {
-          const starred = starredPaths.has(photo.relativePath);
-          const isPrivate = privatePaths.has(photo.relativePath);
-          const featured = featuredPaths.has(photo.relativePath);
-          const frame = photoFrames.get(photo.relativePath);
+          const starred = starredIds.has(photo.id);
+          const isPrivate = privateIds.has(photo.id);
+          const featured = featuredIds.has(photo.id);
+          const frame = photoFrames.get(photo.id);
           if (!starred && !isPrivate && !featured && !frame) return photo;
           return {
             ...photo,

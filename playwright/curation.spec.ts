@@ -432,6 +432,7 @@ interface PhotoRow {
   relativePath: string;
   directoryPath: string;
   starred?: boolean;
+  private?: boolean;
   featured?: boolean;
   frame?: { frame: string; mat: string };
 }
@@ -892,13 +893,8 @@ test('fancy frames are their own group, and random frames can come from them', a
 
 test('the curator previews the wall as a guest and keeps curating', async ({ page }) => {
   await page.request.post('/api/curation/session', { data: { pin: PIN } });
-  // The previous test made a photo private.
-  const privatePaths = JSON.parse(
-    await fs.readFile(path.join(dataRoot, 'curation', 'private.json'), 'utf8'),
-  ) as { photos: string[] };
-  const privateId = (await allPhotos(page.request)).find(
-    (p) => p.relativePath === privatePaths.photos[0],
-  )!.id;
+  // The previous test made a photo private; the curator's list marks it.
+  const privateId = (await allPhotos(page.request)).find((p) => p.private === true)!.id;
 
   await page.goto('/');
   await expect(page.getByTestId('wall-shell')).toHaveAttribute('data-screen', 'ready', {

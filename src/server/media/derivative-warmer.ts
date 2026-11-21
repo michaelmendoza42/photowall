@@ -12,7 +12,7 @@ export interface DerivativeWarmerOptions {
   /** Background renders in flight; keep below the service's permit cap. */
   concurrency?: number;
   /** The curator's edit for a photo path, so warm renders match what the wall asks for. */
-  editFor?: (relativePath: string) => PhotoEdit | undefined;
+  editFor?: (photoId: string) => PhotoEdit | undefined;
 }
 
 export interface DerivativeWarmerMetrics {
@@ -37,7 +37,7 @@ export class DerivativeWarmer {
   private readonly variants: readonly MediaVariant[];
   private readonly format: MediaFormat;
   private readonly concurrency: number;
-  private readonly editFor?: (relativePath: string) => PhotoEdit | undefined;
+  private readonly editFor?: (photoId: string) => PhotoEdit | undefined;
   private generation = 0;
   private metrics: DerivativeWarmerMetrics = {
     running: false,
@@ -76,7 +76,7 @@ export class DerivativeWarmer {
       this.variants.map((variant) => ({
         photoId: photo.id,
         variant,
-        edit: this.editFor?.(photo.relativePath),
+        edit: this.editFor?.(photo.id),
       })),
     );
     this.metrics = {
