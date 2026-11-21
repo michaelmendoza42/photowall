@@ -9,8 +9,8 @@
 # Host paths (placeholders here; the real ones live in the Portainer stack):
 #   library   the photo library            -> /photos   (writable: the curator can hide photos)
 #   data      a host data folder           -> /data   (prod-only; rebuildable)
-#   curation  the dev checkout's .photo-wall-data/curation -> /curation
-#             (shared with the native dev server on purpose; back it up)
+#   curation  <data folder>/curation -> /curation
+#             (prod-only since 2026-11-20; can't be rebuilt, so back it up)
 # Runs as uid 1000 so files it creates in shared folders stay owned by the host user.
 
 services:
@@ -33,7 +33,7 @@ services:
     volumes:
       - /path/to/Photography:/photos
       - /path/to/photo-wall-data:/data
-      - /path/to/photo-wall/.photo-wall-data/curation:/curation
+      - /path/to/photo-wall-data/curation:/curation
     healthcheck:
       test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3001/healthz').then(r=>{if(!r.ok)process.exit(1)}).catch(()=>process.exit(1))"]
       interval: 20s

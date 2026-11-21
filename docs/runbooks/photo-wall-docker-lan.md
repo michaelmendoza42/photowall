@@ -1,5 +1,5 @@
 # Photo Wall Docker/LAN Operator Runbook
-Last edited: 2026-11-05
+Last edited: 2026-11-20
 Status: Active
 Owner: Michael
 Related files: `../../README.md`, `../system/photo-library-source-and-runtime.md`, `../product/photo-wall-experience.md`, `../../compose.yaml`, `../../deploy/compose.portainer.yaml`, `../../.env.example`
@@ -14,7 +14,7 @@ Production is the Portainer stack `photo-wall` on the host: `http://<host>.local
 
 - mounts the library writable at `/photos`, so the curator can hide photos;
 - keeps its own data root at `/path/to/photo-wall-data` (snapshot, thumbnail cache). It is separate from the native dev server's `.photo-wall-data` because the snapshot and the library-root override record the library path each server sees (`/photos` in the container, the host path natively), so a shared data root would make each server rescan over the other's snapshot;
-- shares curation with the native dev server by mounting the dev checkout's `.photo-wall-data/curation` at `/curation`;
+- keeps its own curation folder at `/path/to/photo-wall-data/curation`, mounted at `/curation`, outside any git checkout. Dev's `.photo-wall-data/curation` is a separate copy; curation done in dev does not reach prod;
 - runs as uid 1000, so files it creates (including `_hidden` folders) stay owned by michael.
 
 The native dev server managed by the LAN Services dashboard stays on `http://<host>.local:5176/`.
@@ -132,7 +132,7 @@ Hide appears for the curator whenever the library is writable. Set `PHOTO_WALL_L
 
 The container runs as uid 1000 (michael), so `_hidden` folders it creates are owned by michael on the host. Hidden photos keep their owner and dates. To put a photo back by hand, move it out of `_hidden` and rescan; `moves.log` lists every move the app made.
 
-Production and the preview both mount `./.photo-wall-data/curation`, the same folder the native dev server uses, so dev and prod on this machine share curation with no setting. Each server notices the other's changes within a second, and a change always starts from the latest saved settings, so curating on both never undoes the other's work. To move the folder, set `PHOTO_WALL_CURATION_ROOT` (native) and `PHOTO_WALL_HOST_CURATION_PATH` (Docker) to the same path outside the library.
+Production keeps its own curation folder next to its data root. The local preview mounts `./.photo-wall-data/curation`, the same folder the native dev server uses, so dev and the preview share dev's copy. Curate in production; dev's copy is for experiments. Dev and production still share the photo library, so a hide made in dev moves the real file: production sees the photo as hidden after its next scan, but its own stars, edits and frames for that photo are not re-keyed. To move a folder, set `PHOTO_WALL_CURATION_ROOT` (native) or `PHOTO_WALL_HOST_CURATION_PATH` (Docker) to a path outside the library.
 
 ## Validation
 
@@ -242,6 +242,9 @@ Both snapshots are process/page-lifetime aggregates and contain no photo IDs, fi
 - `../../.env.example`
 
 ## Changelog
+
+### 2026-11-20
+- Production's curation moved from the dev checkout's `.photo-wall-data/curation` to its own folder next to its data root (Michael's decision: "once this goes to prod i plan to curate everything there anyway"). Dev and production no longer share curation.
 
 ### 2026-11-05
 - Production is the Portainer stack `photo-wall` on port 8092, deployed by pushing `main`; `compose.yaml` became the isolated local preview on 8093 with its own data folder; containers run as uid 1000.
