@@ -1,67 +1,34 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { useQueryClient } from '@tanstack/react-query';
-import {
-  useLibraryFacets,
-  useLibraryStatus,
-  useUpdateLibraryRoot,
-} from '../../hooks/useLibrary.js';
-import {
-  flattenPhotoPages,
-  useInfinitePhotos,
-} from '../../hooks/useInfinitePhotos.js';
-import {
-  useReviewMark,
-} from '../../hooks/useCuration.js';
-import { queryKeys } from '../../hooks/queryKeys.js';
-import {
-  isInHiddenFolder,
-  type FrameChoice,
-  type FrameMat,
-  type PhotoFeaturedConflictResponse,
-  type PhotoFrame,
-  type WallSpacing,
-} from '../../../../shared/api/curation.js';
-import { ApiError } from '../../api/http.js';
+// The wall's composition root: the hooks that own each concern go in, the
+// wall, its menus, the photo view and the editor come out. State and
+// effects live in the hooks under `shell/`.
+
+import { useCallback, useEffect, useState } from 'react';
+import { useLibraryFacets, useLibraryStatus } from '../../hooks/useLibrary.js';
+import { useReviewMark } from '../../hooks/useCuration.js';
 import type { PinEntry } from '../../app/routes.js';
+import { EMPTY_FILTERS, type ActiveFilters } from '../../state/filters.js';
+import { FocusedPhotoLightbox } from '../modal/FocusedPhotoLightbox.js';
+import { PhotoEditor } from '../editor/PhotoEditor.js';
+import { ControlsPanel } from '../controls/ControlsPanel.js';
+import { CuratorPanel } from '../controls/CuratorPanel.js';
 import { useCuratorSession } from './shell/useCuratorSession.js';
 import { useCuratorControls } from './shell/useCuratorControls.js';
 import { useWallDisplay } from './shell/useWallDisplay.js';
-import { useSpacingVeil } from './shell/useSpacingVeil.js';
-import { derivePhotoPageData, useWallPhotos } from './shell/useWallPhotos.js';
+import { useWallViewport } from './shell/useWallViewport.js';
+import { useWallFilters } from './shell/useWallFilters.js';
+import { useWallPhotos } from './shell/useWallPhotos.js';
+import { useWallAlbums } from './shell/useWallAlbums.js';
+import { useWallScreen } from './shell/useWallScreen.js';
+import { useLibraryRootChange } from './shell/useLibraryRootChange.js';
 import { useFocusedPhotoSession } from './shell/useFocusedPhotoSession.js';
 import { useEditorSession } from './shell/useEditorSession.js';
 import { useReview, useReviewSettings } from './shell/useReview.js';
 import { usePhotoCurationActions } from './shell/usePhotoCurationActions.js';
-import { useWallSpotPersistence } from './shell/useWallSpotPersistence.js';
 import { useShareLink } from './shell/useShareLink.js';
+import { useSpacingVeil } from './shell/useSpacingVeil.js';
+import { useWallSpotPersistence } from './shell/useWallSpotPersistence.js';
 import { resolvePhotoFrame } from './featuredFrames.js';
-import { findWallTile, pickUpOrigin, wallTileAspect } from './frameLift.js';
-import type { FramePickUp } from '../modal/useFramePickUp.js';
 import { CurationToast, type CurationToastState } from './CurationToast.js';
-import {
-  EMPTY_FILTERS,
-  ACTIVE_FILTERS_STORAGE_KEY,
-  parseActiveFilters,
-  pruneMissingFolders,
-  toQueryFilters,
-  type ActiveFilters,
-} from '../../state/filters.js';
-import {
-  INITIAL_CAMERA,
-  withViewport,
-  withWorldBounds,
-} from '../../state/camera.js';
-import { FocusedPhotoLightbox } from '../modal/FocusedPhotoLightbox.js';
-import { PhotoEditor } from '../editor/PhotoEditor.js';
-import { isNeutralEdit, type PhotoEdit } from '../../../../shared/api/edits.js';
-import { ControlsPanel } from '../controls/ControlsPanel.js';
-import { CuratorPanel, type ReviewScope } from '../controls/CuratorPanel.js';
-import {
-  INITIAL_FOCUSED_PHOTO_STATE,
-  closeFocusedPhoto,
-  openFocusedPhoto,
-  updateFocusedPhoto,
-} from '../../state/focusedPhoto.js';
 import {
   ConfigErrorState,
   EmptyLibraryState,
@@ -71,28 +38,8 @@ import {
   ScanningState,
   SnapshotChangedState,
 } from './WallScreens.js';
-import { deriveWallScreenState } from './wallScreenState.js';
-import {
-  type WallStats,
-} from './WallCanvas.js';
 import { PhotoWallSurface } from './PhotoWallSurface.js';
-import { deriveGroupedWallFoundation } from './groupedWall.js';
-import { deriveAlbumAreas, isShownFromBestOf, photoAlbumName } from './albumAreas.js';
-import {
-  computeWorldWidth,
-  WORLD_WIDTH_MAX,
-} from './worldWidth.js';
-import { deriveActiveAlbumAreaCount } from './activeAlbumAreaCount.js';
-import type {
-  FocusStepDirection,
-  WallFocusNavigator,
-} from './focusNavigation.js';
-import {
-  PHOTOS_PAGE_MAX_LIMIT,
-  type PhotoQueryRecord,
-  type PhotosQueryResponse,
-  type PhotosQuerySuccessResponse,
-} from '../../../../shared/api/photos.js';
+import { isShownFromBestOf, photoAlbumName } from './albumAreas.js';
 
 export interface WallShellProps {
   /** The PIN form the page opened on (the unlisted curator and VIP routes). */
@@ -102,102 +49,54 @@ export interface WallShellProps {
 }
 
 export function WallShell({ pinEntryRoute, shareId }: WallShellProps): JSX.Element {
-  const [filters, setFilters] = useState<ActiveFilters>(() => {
-    if (typeof window === 'undefined') return EMPTY_FILTERS;
-    // Persist the operator's active wall selection so a reload returns
-    // to the same filtered browsing context instead of silently dropping
-    // back to the global wall.
-    return parseActiveFilters(window.localStorage.getItem(ACTIVE_FILTERS_STORAGE_KEY));
-  });
   // The PIN routes open the menu straight onto the PIN form.
   const [menuOpen, setMenuOpen] = useState(pinEntryRoute !== null);
+  // The curator's own menu.
+  const [curatorMenuOpen, setCuratorMenuOpen] = useState(false);
+  const closeCuratorMenu = useCallback(() => setCuratorMenuOpen(false), []);
   const [controlsError, setControlsError] = useState<string | null>(null);
-  const [libraryRootError, setLibraryRootError] = useState<string | null>(null);
-  const [camera, setCamera] = useState(INITIAL_CAMERA);
-  const [wallStats, setWallStats] = useState<WallStats | null>(null);
+  const [toast, setToast] = useState<CurationToastState | null>(null);
+  const dismissToast = useCallback(() => setToast(null), []);
+  const { camera, setCamera, setWallStats, worldWidth } = useWallViewport();
+
   const statusQuery = useLibraryStatus();
-  const updateLibraryRoot = useUpdateLibraryRoot();
   // A saved snapshot is enough to show the wall; a background rescan
   // doesn't need to finish first.
   const hasSnapshot = Boolean(statusQuery.data?.snapshotId);
+  const statusSnapshotId = statusQuery.data?.snapshotId ?? null;
   const curator = useCuratorSession({ pinEntryRoute, setControlsError });
   const { session, isCurator, canCurate, guestView } = curator;
   const { display, controls: wallControls } = useWallDisplay(session?.display);
-  // The curator's own menu, and its review settings (scope and hiding
-  // processed photos are remembered on this browser).
-  const [curatorMenuOpen, setCuratorMenuOpen] = useState(false);
   const reviewSettings = useReviewSettings();
   // The wall uses the guest's facets while previewing; the album tree
   // keeps the curator's own, so closed albums can still be opened.
   const facetsQuery = useLibraryFacets(hasSnapshot, guestView);
   const curatorFacetsQuery = useLibraryFacets(hasSnapshot && guestView, false);
   const treeFacets = guestView ? curatorFacetsQuery.data : facetsQuery.data;
-  const [toast, setToast] = useState<CurationToastState | null>(null);
-  const dismissToast = useCallback(() => setToast(null), []);
+  const [filters, setFilters] = useWallFilters(treeFacets?.folders);
   const curatorControls = useCuratorControls({ isCurator, setControlsError, setToast });
 
-  useEffect(() => {
-    function syncViewport(): void {
-      setCamera((prev) =>
-        withViewport(prev, {
-          width: window.innerWidth,
-          height: window.innerHeight,
-        }),
-      );
-    }
-    syncViewport();
-    window.addEventListener('resize', syncViewport);
-    return () => window.removeEventListener('resize', syncViewport);
-  }, []);
-
-  const worldWidth = useMemo(
-    () => computeWorldWidth(camera.viewport.width || WORLD_WIDTH_MAX),
-    [camera.viewport.width],
-  );
-
-  // Keep camera world bounds in sync with the laid-out content so the
-  // debug overlay (and future pan task) always reads accurate values.
-  useEffect(() => {
-    if (!wallStats) return;
-    setCamera((prev) =>
-      withWorldBounds(prev, {
-        width: wallStats.worldWidth,
-        height: wallStats.contentHeight,
-      }),
-    );
-  }, [wallStats]);
-
-  const queryClient = useQueryClient();
   const { photosQuery, pages, photos, firstPage, selectionKey, onLoadMore } = useWallPhotos({
     filters,
     unprocessedOnly: reviewSettings.hideProcessed && canCurate && !guestView,
     enabled: hasSnapshot,
     guestView,
-    statusSnapshotId: statusQuery.data?.snapshotId ?? null,
+    statusSnapshotId,
   });
-  const reviewMark = useReviewMark();
-  const photoView = useFocusedPhotoSession({
+  const { groupedFoundation, albumAreas, activeAlbumAreaCount, featuredPhotoIds } = useWallAlbums({
+    firstPage,
+    facets: facetsQuery.data ?? null,
     photos,
-    canSeeEverything: canCurate,
-    reviewMark,
+    filters,
+    statusSnapshotId,
+    worldWidth,
   });
-  const {
-    focusedPhoto,
-    setFocusedPhoto,
-    focusNavigatorRef,
-    photosByIdRef,
-    focusedPhotoIdRef,
-    open: handlePhotoOpen,
-    close: handlePhotoClose,
-    step: handleFocusStep,
-    stepPast,
-    reviewQueue,
-    reviewQueueRef,
-    processInQueue,
-  } = photoView;
+
+  const reviewMark = useReviewMark();
+  const photoView = useFocusedPhotoSession({ photos, canSeeEverything: canCurate, reviewMark });
+  const { focusedPhoto, reviewQueue } = photoView;
   const editorSession = useEditorSession({ onSaved: photoView.applyChange, setToast });
   const { editingPhoto } = editorSession;
-  const closeCuratorMenu = useCallback(() => setCuratorMenuOpen(false), []);
   const review = useReview({
     canCurate,
     appliedFilters: firstPage?.appliedFilters ?? null,
@@ -211,145 +110,34 @@ export function WallShell({ pinEntryRoute, shareId }: WallShellProps): JSX.Eleme
   });
   const { flagMode, setFlagMode } = review;
 
-  const groupedFoundation = useMemo(() => {
-    if (!firstPage) return null;
-    return deriveGroupedWallFoundation({
-      filters: firstPage.appliedFilters,
-      facets: facetsQuery.data ?? null,
-      photos,
-      snapshotId: firstPage.snapshotId,
-      worldWidth,
-    });
-  }, [firstPage, facetsQuery.data, photos, worldWidth]);
-
-  // The wall's album areas, Favorites included, even when it lays out as
-  // one stream.
-  const albumAreas = useMemo(
-    () =>
-      firstPage
-        ? deriveAlbumAreas({
-            filters: firstPage.appliedFilters,
-            facets: facetsQuery.data ?? null,
-            photos,
-            snapshotId: firstPage.snapshotId,
-            worldWidth,
-          }).albums
-        : [],
-    [firstPage, facetsQuery.data, photos, worldWidth],
-  );
-
-  const activeAlbumAreaCount = useMemo(
-    () =>
-      deriveActiveAlbumAreaCount({
-        filters: firstPage?.appliedFilters ?? {
-          years: filters.years,
-          folders: filters.folders,
-          excludeFolders: filters.excludeFolders,
-          ...(filters.starred ? { starred: true } : {}),
-        },
-        facets: facetsQuery.data ?? null,
-        photos,
-        snapshotId: firstPage?.snapshotId ?? statusQuery.data?.snapshotId ?? null,
-        worldWidth,
-      }),
-    [
-      firstPage,
-      filters.years,
-      filters.folders,
-      filters.excludeFolders,
-      filters.starred,
-      facetsQuery.data,
-      photos,
-      statusQuery.data?.snapshotId,
-      worldWidth,
-    ],
-  );
-
-
-  // Saved selections can name folders that have since disappeared from
-  // the library; drop them once the scanned folder list is known.
-  // The curator's own folders, so previewing as a guest never prunes
-  // closed albums out of the curator's selection.
-  const facetFolders = treeFacets?.folders;
-  useEffect(() => {
-    if (!facetFolders || facetFolders.length === 0) return;
-    const paths = facetFolders.map((f) => f.path);
-    setFilters((prev) => pruneMissingFolders(prev, paths));
-  }, [facetFolders]);
-
-  useEffect(() => {
-    if (typeof window === 'undefined') return;
-    window.localStorage.setItem(
-      ACTIVE_FILTERS_STORAGE_KEY,
-      JSON.stringify(filters),
-    );
-  }, [filters]);
-
-  const screenInput = useMemo(
-    () => ({
-      statusQuery: {
-        isLoading: statusQuery.isLoading,
-        error: statusQuery.error,
-        data: statusQuery.data,
-      },
-      photoPageQuery: {
-        isLoading: photosQuery.isLoading,
-        error: photosQuery.error,
-        data: derivePhotoPageData(pages),
-      },
-      filters,
-      viewerOfCuratedWall: session?.enabled === true && (!isCurator || guestView),
-    }),
-    [
-      session?.enabled,
-      isCurator,
-      guestView,
-      statusQuery.isLoading,
-      statusQuery.error,
-      statusQuery.data,
-      photosQuery.isLoading,
-      photosQuery.error,
-      pages,
-      filters,
-    ],
-  );
-
-  const screen = deriveWallScreenState(screenInput);
+  const screen = useWallScreen({
+    statusQuery,
+    photosQuery,
+    pages,
+    filters,
+    viewerOfCuratedWall: session?.enabled === true && (!isCurator || guestView),
+  });
 
   useEffect(() => {
     document.body.dataset['appReady'] = 'true';
   }, []);
 
-  const handleFiltersChange = useCallback((next: ActiveFilters) => {
-    setControlsError(null);
-    setFilters(next);
-  }, []);
-
-  const handleLibraryRootChange = useCallback(
-    (nextRoot: string) => {
-      const trimmed = nextRoot.trim();
-      if (trimmed.length === 0) {
-        setLibraryRootError('Library root is required.');
-        return;
-      }
+  const handleFiltersChange = useCallback(
+    (next: ActiveFilters) => {
       setControlsError(null);
-      setLibraryRootError(null);
-      updateLibraryRoot.mutate(
-        { libraryRoot: trimmed },
-        {
-          onSuccess: () => {
-            setMenuOpen(false);
-            setFilters(EMPTY_FILTERS);
-          },
-          onError: (err) => {
-            setLibraryRootError(`Could not open that root: ${err.message}`);
-          },
-        },
-      );
+      setFilters(next);
     },
-    [updateLibraryRoot],
+    [setFilters],
   );
 
+  const handleLibraryRootChanged = useCallback(() => {
+    setMenuOpen(false);
+    setFilters(EMPTY_FILTERS);
+  }, [setFilters]);
+  const libraryRoot = useLibraryRootChange({
+    onChanged: handleLibraryRootChanged,
+    setControlsError,
+  });
 
   const wallReady = screen.kind === 'ready' && Boolean(firstPage) && !photosQuery.hasNextPage;
 
@@ -360,21 +148,20 @@ export function WallShell({ pinEntryRoute, shareId }: WallShellProps): JSX.Eleme
     setFilters,
     wallReady,
     photos,
-    photosByIdRef,
-    focusNavigatorRef,
+    photosByIdRef: photoView.photosByIdRef,
+    focusNavigatorRef: photoView.focusNavigatorRef,
     setControlsError,
     setToast,
   });
-
   const { shownSpacing, veilRef } = useSpacingVeil(display.spacing, wallReady);
   useWallSpotPersistence({
     shareId,
     wallReady,
     photos,
-    photosByIdRef,
-    focusNavigatorRef,
-    focusedPhotoIdRef,
-    onPhotoOpen: handlePhotoOpen,
+    photosByIdRef: photoView.photosByIdRef,
+    focusNavigatorRef: photoView.focusNavigatorRef,
+    focusedPhotoIdRef: photoView.focusedPhotoIdRef,
+    onPhotoOpen: photoView.open,
   });
 
   const focusedPhotoRecord = focusedPhoto.photo;
@@ -385,26 +172,12 @@ export function WallShell({ pinEntryRoute, shareId }: WallShellProps): JSX.Eleme
     isCurator,
     libraryWrites: session?.libraryWrites,
     focusedFromBestOf,
-    setFocusedPhoto,
-    processInQueue,
-    stepPast,
+    setFocusedPhoto: photoView.setFocusedPhoto,
+    processInQueue: photoView.processInQueue,
+    stepPast: photoView.stepPast,
     setToast,
     openEditor: editorSession.open,
   });
-
-
-
-  // Featured photos the wall draws as hero tiles: not those showing in
-  // Favorites, which has no featured photo of its own.
-  const featuredPhotoIds = useMemo(
-    () =>
-      new Set(
-        photos
-          .filter((photo) => photo.featured && !isShownFromBestOf(photo, albumAreas))
-          .map((photo) => photo.id),
-      ),
-    [photos, albumAreas],
-  );
 
   // Framed walls pick photos up off the wall, except under reduced motion
   // or while reviewing a queue.
@@ -423,7 +196,7 @@ export function WallShell({ pinEntryRoute, shareId }: WallShellProps): JSX.Eleme
     onStatsChange: setWallStats,
     camera,
     onCameraChange: setCamera,
-    onPhotoOpen: flagMode && canCurate ? review.toggleFlag : handlePhotoOpen,
+    onPhotoOpen: flagMode && canCurate ? review.toggleFlag : photoView.open,
     isModalOpen: focusedPhoto.photo !== null,
     keepHoverPop:
       focusedPhoto.photo !== null && !editingPhoto && pickUpEnabled && !photoView.pickUpTaken,
@@ -431,7 +204,7 @@ export function WallShell({ pinEntryRoute, shareId }: WallShellProps): JSX.Eleme
       focusedPhoto.photo && !editingPhoto && pickUpEnabled
         ? photoView.liftedTileKeys
         : NO_LIFTED_TILES,
-    focusNavigatorRef,
+    focusNavigatorRef: photoView.focusNavigatorRef,
   };
 
   const activeLayoutMode = groupedFoundation?.mode ?? 'single';
@@ -452,9 +225,9 @@ export function WallShell({ pinEntryRoute, shareId }: WallShellProps): JSX.Eleme
         <ConfigErrorState
           message={screen.message}
           status={screen.status}
-          rootChangePending={updateLibraryRoot.isPending}
-          rootChangeError={libraryRootError}
-          onRootChange={handleLibraryRootChange}
+          rootChangePending={libraryRoot.pending}
+          rootChangeError={libraryRoot.error}
+          onRootChange={libraryRoot.onRootChange}
         />
       )}
       {screen.kind === 'scanning' && <ScanningState status={screen.status} />}
@@ -541,7 +314,7 @@ export function WallShell({ pinEntryRoute, shareId }: WallShellProps): JSX.Eleme
       {focusedPhoto.photo && !editingPhoto && (
         <FocusedPhotoLightbox
           photo={focusedPhoto.photo}
-          onClose={handlePhotoClose}
+          onClose={photoView.close}
           onNext={photoView.next}
           onPrevious={photoView.previous}
           curatorAction={curation.curatorAction}
@@ -558,9 +331,7 @@ export function WallShell({ pinEntryRoute, shareId }: WallShellProps): JSX.Eleme
                 }
               : undefined
           }
-          pickUp={
-            pickUpEnabled ? photoView.pickUp : undefined
-          }
+          pickUp={pickUpEnabled ? photoView.pickUp : undefined}
           curatorPrivate={curation.curatorPrivate}
           review={review.photoReview}
           sourceAlbum={
@@ -571,12 +342,7 @@ export function WallShell({ pinEntryRoute, shareId }: WallShellProps): JSX.Eleme
         />
       )}
 
-      {editingPhoto && (
-        <PhotoEditor
-          photo={editingPhoto}
-          {...editorSession.editor}
-        />
-      )}
+      {editingPhoto && <PhotoEditor photo={editingPhoto} {...editorSession.editor} />}
 
       {guestView && (
         <button
@@ -594,10 +360,6 @@ export function WallShell({ pinEntryRoute, shareId }: WallShellProps): JSX.Eleme
     </main>
   );
 }
-
-
-
-
 
 const NO_LIFTED_TILES: readonly string[] = [];
 
