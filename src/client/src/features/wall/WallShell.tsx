@@ -36,6 +36,7 @@ import { useCuratorSession } from './shell/useCuratorSession.js';
 import { useCuratorControls } from './shell/useCuratorControls.js';
 import { useWallDisplay } from './shell/useWallDisplay.js';
 import { useSpacingVeil } from './shell/useSpacingVeil.js';
+import { derivePhotoPageData, useWallPhotos } from './shell/useWallPhotos.js';
 import { useWallSpotPersistence } from './shell/useWallSpotPersistence.js';
 import { useShareLink } from './shell/useShareLink.js';
 import { resolvePhotoFrame } from './featuredFrames.js';
@@ -98,16 +99,6 @@ import {
   type PhotosQueryResponse,
   type PhotosQuerySuccessResponse,
 } from '../../../../shared/api/photos.js';
-
-const DEV_PAGE_SIZE_ENV = import.meta.env.VITE_PHOTOS_PAGE_SIZE as
-  | string
-  | undefined;
-
-function parseDevPageSize(): number | undefined {
-  if (!DEV_PAGE_SIZE_ENV) return undefined;
-  const parsed = Number.parseInt(DEV_PAGE_SIZE_ENV, 10);
-  return Number.isFinite(parsed) && parsed > 0 ? parsed : undefined;
-}
 
 export interface WallShellProps {
   /** The PIN form the page opened on (the unlisted curator and VIP routes). */
@@ -204,23 +195,6 @@ export function WallShell({ pinEntryRoute, shareId }: WallShellProps): JSX.Eleme
   const [toast, setToast] = useState<CurationToastState | null>(null);
   const dismissToast = useCallback(() => setToast(null), []);
   const curatorControls = useCuratorControls({ isCurator, setControlsError, setToast });
-  const queryFilters = useMemo(
-    () => ({
-      ...toQueryFilters(filters),
-      ...(hideProcessed && canCurate && !guestView ? { unprocessed: true } : {}),
-    }),
-    [filters, hideProcessed, canCurate, guestView],
-  );
-
-  const devPageSize = parseDevPageSize();
-  // The wall lays out the whole selection at once, so every photo record
-  // loads up front (in big pages); images still load as they come on screen.
-  const photosQuery = useInfinitePhotos({
-    filters: queryFilters,
-    enabled: hasSnapshot,
-    limit: devPageSize ?? PHOTOS_PAGE_MAX_LIMIT,
-    viewAsGuest: guestView,
-  });
 
   useEffect(() => {
     function syncViewport(): void {
@@ -253,47 +227,14 @@ export function WallShell({ pinEntryRoute, shareId }: WallShellProps): JSX.Eleme
     );
   }, [wallStats]);
 
-  // Snapshot-changed coherence: if any page in the loaded set carries
-  // an error response, drop all photo pages and let the query refetch
-  // from the new snapshot. Mixing pre- and post-rotation rows would
-  // render rows whose photoIds no longer exist on the active snapshot.
   const queryClient = useQueryClient();
-  const pages = photosQuery.data?.pages;
-  const hasSnapshotChanged = useMemo(
-    () => Boolean(pages && pages.some((p) => 'error' in p)),
-    [pages],
-  );
-  useEffect(() => {
-    if (!hasSnapshotChanged) return;
-    queryClient.removeQueries({
-      queryKey: ['photos', 'pages'],
-    });
-    void photosQuery.refetch();
-    // `photosQuery.refetch` identity is stable across renders for the
-    // same query; including it in deps is safe.
-  }, [hasSnapshotChanged, queryClient, photosQuery]);
-
-
-  // The wall may have opened from the saved snapshot while a rescan ran.
-  // If that rescan found changes (a new snapshot id), reload the photos.
-  const statusSnapshotId = statusQuery.data?.snapshotId ?? null;
-  const pagesSnapshotId =
-    pages?.find((p): p is PhotosQuerySuccessResponse => !('error' in p))?.snapshotId ?? null;
-  useEffect(() => {
-    if (!statusSnapshotId || !pagesSnapshotId || statusSnapshotId === pagesSnapshotId) return;
-    void queryClient.invalidateQueries({ queryKey: ['photos'] });
-    void queryClient.invalidateQueries({ queryKey: queryKeys.libraryFacets });
-  }, [statusSnapshotId, pagesSnapshotId, queryClient]);
-
-  const successPages = useMemo(
-    () => flattenPhotoPages(pages),
-    [pages],
-  );
-  const photos = useMemo(
-    () => successPages.flatMap((p) => p.photos),
-    [successPages],
-  );
-  const firstPage = successPages[0];
+  const { photosQuery, pages, photos, firstPage, selectionKey, onLoadMore } = useWallPhotos({
+    filters,
+    unprocessedOnly: hideProcessed && canCurate && !guestView,
+    enabled: hasSnapshot,
+    guestView,
+    statusSnapshotId: statusQuery.data?.snapshotId ?? null,
+  });
 
   // Review covers the albums on the wall, or the whole library.
   const reviewFilters = reviewScope === 'wall' ? (firstPage?.appliedFilters ?? null) : null;
@@ -482,15 +423,6 @@ export function WallShell({ pinEntryRoute, shareId }: WallShellProps): JSX.Eleme
     );
   }, [filters]);
 
-  useEffect(() => {
-    if (!photosQuery.hasNextPage || photosQuery.isFetchingNextPage) return;
-    void photosQuery.fetchNextPage();
-  }, [
-    photosQuery.hasNextPage,
-    photosQuery.isFetchingNextPage,
-    photosQuery.fetchNextPage,
-  ]);
-
   const screenInput = useMemo(
     () => ({
       statusQuery: {
@@ -521,15 +453,6 @@ export function WallShell({ pinEntryRoute, shareId }: WallShellProps): JSX.Eleme
   );
 
   const screen = deriveWallScreenState(screenInput);
-
-  const handleLoadMore = useCallback(() => {
-    if (!photosQuery.hasNextPage || photosQuery.isFetchingNextPage) return;
-    void photosQuery.fetchNextPage();
-  }, [
-    photosQuery.hasNextPage,
-    photosQuery.isFetchingNextPage,
-    photosQuery.fetchNextPage,
-  ]);
 
   useEffect(() => {
     document.body.dataset['appReady'] = 'true';
@@ -970,12 +893,6 @@ export function WallShell({ pinEntryRoute, shareId }: WallShellProps): JSX.Eleme
     [photoEdit, processInQueue],
   );
 
-  // A refetch of the same albums keeps the viewer's place on the wall.
-  const selectionKey = useMemo(
-    () => JSON.stringify([queryFilters, guestView]),
-    [queryFilters, guestView],
-  );
-
   // Featured photos the wall draws as hero tiles: not those showing in
   // Favorites, which has no featured photo of its own.
   const featuredPhotoIds = useMemo(
@@ -1001,7 +918,7 @@ export function WallShell({ pinEntryRoute, shareId }: WallShellProps): JSX.Eleme
     worldWidth,
     hasNextPage: photosQuery.hasNextPage,
     isFetchingNextPage: photosQuery.isFetchingNextPage,
-    onLoadMore: handleLoadMore,
+    onLoadMore,
     onStatsChange: setWallStats,
     camera,
     onCameraChange: setCamera,
@@ -1247,22 +1164,6 @@ function featuredConflictPhoto(err: unknown): PhotoQueryRecord | null {
 
 /** What an unpicked photo hangs in: a random frame with that frame's own mat. */
 const UNPICKED_FRAME: PhotoFrame = { frame: 'random', mat: 'frame' };
-
-/**
- * The shell's screen-state derivation only needs a snapshot of the
- * "first page" — enough to decide loading / no-results / ready /
- * snapshot-changed. Surface the latest error page if one exists so the
- * snapshot-changed branch still triggers; otherwise hand back the
- * first success page.
- */
-function derivePhotoPageData(
-  pages: readonly PhotosQueryResponse[] | undefined,
-): PhotosQueryResponse | undefined {
-  if (!pages || pages.length === 0) return undefined;
-  const errorPage = pages.find((p) => 'error' in p);
-  if (errorPage) return errorPage;
-  return pages[0];
-}
 
 const NO_LIFTED_TILES: readonly string[] = [];
 
