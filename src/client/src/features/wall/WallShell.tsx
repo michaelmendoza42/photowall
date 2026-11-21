@@ -37,6 +37,7 @@ import { useCuratorControls } from './shell/useCuratorControls.js';
 import { useWallDisplay } from './shell/useWallDisplay.js';
 import { useSpacingVeil } from './shell/useSpacingVeil.js';
 import { derivePhotoPageData, useWallPhotos } from './shell/useWallPhotos.js';
+import { useFocusedPhotoSession } from './shell/useFocusedPhotoSession.js';
 import { useWallSpotPersistence } from './shell/useWallSpotPersistence.js';
 import { useShareLink } from './shell/useShareLink.js';
 import { resolvePhotoFrame } from './featuredFrames.js';
@@ -56,7 +57,6 @@ import {
   withViewport,
   withWorldBounds,
 } from '../../state/camera.js';
-import { INITIAL_LAYOUT } from '../../state/layout.js';
 import { FocusedPhotoLightbox } from '../modal/FocusedPhotoLightbox.js';
 import { PhotoEditor } from '../editor/PhotoEditor.js';
 import { isNeutralEdit, type PhotoEdit } from '../../../../shared/api/edits.js';
@@ -121,47 +121,6 @@ export function WallShell({ pinEntryRoute, shareId }: WallShellProps): JSX.Eleme
   const [libraryRootError, setLibraryRootError] = useState<string | null>(null);
   const [camera, setCamera] = useState(INITIAL_CAMERA);
   const [wallStats, setWallStats] = useState<WallStats | null>(null);
-  const [focusedPhoto, setFocusedPhoto] = useState(INITIAL_FOCUSED_PHOTO_STATE);
-  // On a framed wall the photo view lifts the photo off the wall: from
-  // where it was when clicked, leaving its spot bare until it's hung back.
-  const [pickUpFrom, setPickUpFrom] = useState<FramePickUp['from']>(null);
-  const [liftedTileKeys, setLiftedTileKeys] = useState<readonly string[]>([]);
-  // The photo view lifts a framed photo on from its hover pop, so the wall
-  // keeps the pop up until the photo view has taken it.
-  const [pickUpTaken, setPickUpTaken] = useState(false);
-  const lastPointerRef = useRef<{ x: number; y: number } | null>(null);
-  useEffect(() => {
-    function onPointerDown(event: PointerEvent): void {
-      lastPointerRef.current = { x: event.clientX, y: event.clientY };
-    }
-    window.addEventListener('pointerdown', onPointerDown, true);
-    return () => window.removeEventListener('pointerdown', onPointerDown, true);
-  }, []);
-  const pickUp = useMemo<FramePickUp>(
-    () => ({
-      from: pickUpFrom,
-      locate: findWallTile,
-      tileAspect: wallTileAspect,
-      onLiftedChange: setLiftedTileKeys,
-      onTaken: () => setPickUpTaken(true),
-    }),
-    [pickUpFrom],
-  );
-
-  // The review queue while the curator steps through it in the photo view.
-  const [reviewQueue, setReviewQueue] = useState<ReviewQueueState | null>(null);
-  const reviewQueueRef = useRef(reviewQueue);
-  reviewQueueRef.current = reviewQueue;
-
-  const handlePhotoClose = useCallback(() => {
-    setFocusedPhoto((prev) => closeFocusedPhoto(prev));
-    setPickUpFrom(null);
-    setLiftedTileKeys([]);
-    setPickUpTaken(false);
-    reviewQueueRef.current = null;
-    setReviewQueue(null);
-  }, []);
-
   const statusQuery = useLibraryStatus();
   const updateLibraryRoot = useUpdateLibraryRoot();
   // A saved snapshot is enough to show the wall; a background rescan
@@ -235,26 +194,31 @@ export function WallShell({ pinEntryRoute, shareId }: WallShellProps): JSX.Eleme
     guestView,
     statusSnapshotId: statusQuery.data?.snapshotId ?? null,
   });
+  const reviewMark = useReviewMark();
+  const photoView = useFocusedPhotoSession({
+    photos,
+    canSeeEverything: canCurate,
+    reviewMark,
+  });
+  const {
+    focusedPhoto,
+    setFocusedPhoto,
+    focusNavigatorRef,
+    photosByIdRef,
+    focusedPhotoIdRef,
+    open: handlePhotoOpen,
+    close: handlePhotoClose,
+    step: handleFocusStep,
+    stepPast,
+    reviewQueue,
+    reviewQueueRef,
+    processInQueue,
+  } = photoView;
 
   // Review covers the albums on the wall, or the whole library.
   const reviewFilters = reviewScope === 'wall' ? (firstPage?.appliedFilters ?? null) : null;
   const reviewStatus = useReviewStatus(canCurate, reviewFilters);
   const reviewScan = useReviewScan();
-  const reviewMark = useReviewMark();
-  // Reviewing: doing anything to a photo marks it processed (clearing a
-  // hand flag), so it leaves the queue; the view stays on it.
-  const processInQueue = useCallback(
-    (photo: PhotoQueryRecord) => {
-      if (!reviewQueueRef.current) return;
-      const review = photo.review;
-      if (review?.processed && !review.flags.includes('manual')) return;
-      reviewMark.mutate(
-        { photoId: photo.id, processed: true },
-        { onSuccess: (r) => setFocusedPhoto((prev) => updateFocusedPhoto(prev, r.photo)) },
-      );
-    },
-    [reviewMark.mutate],
-  );
   // Opening the menu shows fresh counts (another tab may have changed them).
   const refetchReviewStatus = reviewStatus.refetch;
   useEffect(() => {
@@ -323,86 +287,6 @@ export function WallShell({ pinEntryRoute, shareId }: WallShellProps): JSX.Eleme
     ],
   );
 
-  // True: the photo view opens, and decides when the hover pop goes (keepHoverPop).
-  const handlePhotoOpen = useCallback((photo: PhotoQueryRecord): true => {
-    const origin = pickUpOrigin(photo.id, lastPointerRef.current);
-    setPickUpFrom(origin);
-    setPickUpTaken(false);
-    // Its spot stays bare from the hover straight on into the lift.
-    setLiftedTileKeys(origin?.tileKey ? [origin.tileKey] : []);
-    setFocusedPhoto((prev) => openFocusedPhoto(prev, photo));
-    return true;
-  }, []);
-
-  const focusNavigatorRef = useRef<WallFocusNavigator | null>(null);
-  const photosByIdRef = useRef(new Map<string, PhotoQueryRecord>());
-  photosByIdRef.current = useMemo(
-    () => new Map(photos.map((photo) => [photo.id, photo])),
-    [photos],
-  );
-  const focusedPhotoIdRef = useRef<string | null>(null);
-  focusedPhotoIdRef.current = focusedPhoto.photo?.id ?? null;
-
-  const lastStepDirectionRef = useRef<FocusStepDirection>('next');
-  const handleFocusStep = useCallback((direction: FocusStepDirection) => {
-    const currentId = focusedPhotoIdRef.current;
-    if (!currentId) return;
-    lastStepDirectionRef.current = direction;
-    // Reviewing: step through the queue, not the wall.
-    const queue = reviewQueueRef.current;
-    if (queue) {
-      const index = queue.index + (direction === 'next' ? 1 : -1);
-      const next = queue.photos[index];
-      if (!next) return;
-      focusedPhotoIdRef.current = next.id;
-      reviewQueueRef.current = { ...queue, index };
-      setReviewQueue(reviewQueueRef.current);
-      setFocusedPhoto((prev) => openFocusedPhoto(prev, next));
-      return;
-    }
-    const nextId = focusNavigatorRef.current?.step(currentId, direction);
-    const next = nextId ? photosByIdRef.current.get(nextId) : undefined;
-    if (!next) return;
-    // Track it now so rapid presses step from here rather than the
-    // photo React has not re-rendered away from yet.
-    focusedPhotoIdRef.current = next.id;
-    setFocusedPhoto((prev) => openFocusedPhoto(prev, next));
-  }, []);
-  // Move off a photo that is leaving the wall: step on, or close when
-  // there is nowhere to go.
-  const stepPast = useCallback(
-    (photoId: string, direction: FocusStepDirection) => {
-      if (focusedPhotoIdRef.current !== photoId) return;
-      handleFocusStep(direction);
-      if (focusedPhotoIdRef.current === photoId) handlePhotoClose();
-    },
-    [handleFocusStep, handlePhotoClose],
-  );
-  // A visitor without the curator's rights never stays on a photo they can
-  // no longer see (made private, or its album put away, since their wall
-  // loaded): once the wall refreshes without it, step on the way they were
-  // going, or close when nothing is left.
-  const canSeeEverything = isCurator && session?.enabled === true;
-  const focusedId = focusedPhoto.photo?.id ?? null;
-  const focusedLeftWall =
-    focusedId !== null && photos.length > 0 && !photosByIdRef.current.has(focusedId);
-  useEffect(() => {
-    if (!focusedLeftWall || canSeeEverything || !focusedId) return;
-    stepPast(focusedId, lastStepDirectionRef.current);
-  }, [focusedLeftWall, canSeeEverything, focusedId, stepPast]);
-  // A focused image that fails to load may be one this visitor can no
-  // longer see; refresh the wall so the step above can move past it.
-  const handleFocusedImageError = useCallback(() => {
-    if (!canSeeEverything) void queryClient.invalidateQueries({ queryKey: ['photos'] });
-  }, [canSeeEverything, queryClient]);
-  const handleFocusNext = useCallback(
-    () => handleFocusStep('next'),
-    [handleFocusStep],
-  );
-  const handleFocusPrevious = useCallback(
-    () => handleFocusStep('previous'),
-    [handleFocusStep],
-  );
 
   // Saved selections can name folders that have since disappeared from
   // the library; drop them once the scanned folder list is known.
@@ -457,20 +341,6 @@ export function WallShell({ pinEntryRoute, shareId }: WallShellProps): JSX.Eleme
   useEffect(() => {
     document.body.dataset['appReady'] = 'true';
   }, []);
-
-  const layout = useMemo(() => {
-    if (!wallStats) {
-      return { ...INITIAL_LAYOUT, photos };
-    }
-    return {
-      photos,
-      // The overlay only consumes counts/heights, so a row-count summary
-      // is enough — we do not need to ship the full tile geometry up.
-      rows: new Array(wallStats.totalRows).fill(null),
-      contentHeight: wallStats.contentHeight,
-      overscan: INITIAL_LAYOUT.overscan,
-    };
-  }, [photos, wallStats]);
 
   const handleFiltersChange = useCallback((next: ActiveFilters) => {
     setControlsError(null);
@@ -789,27 +659,14 @@ export function WallShell({ pinEntryRoute, shareId }: WallShellProps): JSX.Eleme
         }
         setCuratorMenuOpen(false);
         setFlagMode(false);
-        setPickUpFrom(null);
-        reviewQueueRef.current = { photos: queued, index: 0 };
-        setReviewQueue(reviewQueueRef.current);
-        setFocusedPhoto((prev) => openFocusedPhoto(prev, first));
+        photoView.startQueue(queued);
       })
       .catch((err: Error) =>
         setToast({ message: `Could not load the review queue: ${err.message}`, tone: 'error' }),
       )
       .finally(() => setReviewLoading(false));
-  }, [reviewFilters]);
+  }, [reviewFilters, photoView.startQueue]);
 
-  // Changes to the focused photo (starred, edited, processed) show in the queue too.
-  useEffect(() => {
-    const photo = focusedPhoto.photo;
-    if (!photo) return;
-    setReviewQueue((queue) =>
-      queue && queue.photos.some((p) => p.id === photo.id && p !== photo)
-        ? { ...queue, photos: queue.photos.map((p) => (p.id === photo.id ? photo : p)) }
-        : queue,
-    );
-  }, [focusedPhoto.photo]);
 
   // Step on through the queue, or finish it.
   const advanceReview = useCallback(() => {
@@ -924,9 +781,12 @@ export function WallShell({ pinEntryRoute, shareId }: WallShellProps): JSX.Eleme
     onCameraChange: setCamera,
     onPhotoOpen: flagMode && canCurate ? toggleFlag : handlePhotoOpen,
     isModalOpen: focusedPhoto.photo !== null,
-    keepHoverPop: focusedPhoto.photo !== null && !editingPhoto && pickUpEnabled && !pickUpTaken,
+    keepHoverPop:
+      focusedPhoto.photo !== null && !editingPhoto && pickUpEnabled && !photoView.pickUpTaken,
     liftedTileKeys:
-      focusedPhoto.photo && !editingPhoto && pickUpEnabled ? liftedTileKeys : NO_LIFTED_TILES,
+      focusedPhoto.photo && !editingPhoto && pickUpEnabled
+        ? photoView.liftedTileKeys
+        : NO_LIFTED_TILES,
     focusNavigatorRef,
   };
 
@@ -1064,8 +924,8 @@ export function WallShell({ pinEntryRoute, shareId }: WallShellProps): JSX.Eleme
         <FocusedPhotoLightbox
           photo={focusedPhoto.photo}
           onClose={handlePhotoClose}
-          onNext={handleFocusNext}
-          onPrevious={handleFocusPrevious}
+          onNext={photoView.next}
+          onPrevious={photoView.previous}
           curatorAction={curatorAction}
           curatorStar={curatorStar}
           curatorFeatured={curatorFeatured}
@@ -1081,7 +941,7 @@ export function WallShell({ pinEntryRoute, shareId }: WallShellProps): JSX.Eleme
               : undefined
           }
           pickUp={
-            pickUpEnabled ? pickUp : undefined
+            pickUpEnabled ? photoView.pickUp : undefined
           }
           curatorPrivate={curatorPrivate}
           review={curatorReview}
@@ -1089,7 +949,7 @@ export function WallShell({ pinEntryRoute, shareId }: WallShellProps): JSX.Eleme
             focusedFromBestOf || reviewQueue ? photoAlbumName(focusedPhoto.photo) : undefined
           }
           onEdit={handleEditOpen}
-          onImageError={handleFocusedImageError}
+          onImageError={photoView.onImageError}
         />
       )}
 
@@ -1124,12 +984,6 @@ export function WallShell({ pinEntryRoute, shareId }: WallShellProps): JSX.Eleme
 
 const REVIEW_SCOPE_STORAGE_KEY = 'photo-wall.review-scope';
 const HIDE_PROCESSED_STORAGE_KEY = 'photo-wall.hide-processed';
-
-interface ReviewQueueState {
-  photos: PhotoQueryRecord[];
-  /** The photo open in the photo view. */
-  index: number;
-}
 
 function readStored(key: string): string | null {
   try {
