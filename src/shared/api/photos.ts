@@ -7,6 +7,7 @@
 // the active snapshot is rejected with an explicit reset signal rather
 // than silently returning unrelated rows.
 
+import { z } from 'zod';
 import { hiddenFolderDepth, type PhotoFrame } from './curation.js';
 import type { PhotoEdit } from './edits.js';
 import type { YearSource } from './library.js';
@@ -112,14 +113,58 @@ export interface PhotosQueryFilters {
   unprocessed?: boolean;
 }
 
-/** Filters as the server applied them. */
-export interface ResolvedPhotoFilters {
-  years: number[];
-  folders: string[];
-  excludeFolders: string[];
-  /** The Starred album is part of the view. */
-  starred?: boolean;
+/** One page request: the filters, where to resume, and how many to return. */
+export interface PhotoPageQueryInput {
+  filters: PhotosQueryFilters;
+  cursor: string | null;
+  limit?: number;
 }
+
+/**
+ * Query-string contract for the paginated photo endpoint, as the server
+ * parses it. Lists arrive as repeated keys (`?year=2023&year=2024`); one
+ * value or several both normalize to an array. Unknown keys (such as the
+ * retired `playlist`) are dropped. `encodePhotosQuery` builds the same
+ * shape on the client.
+ */
+export const PhotosQuerySchema = z.object({
+  cursor: z.string().min(1).optional(),
+  limit: z.coerce.number().int().min(1).max(PHOTOS_PAGE_MAX_LIMIT).default(PHOTOS_PAGE_DEFAULT_LIMIT),
+  year: z.preprocess(toArray, z.array(z.coerce.number().int())).optional(),
+  folder: z.preprocess(toArray, z.array(z.string())).optional(),
+  exclude: z.preprocess(toArray, z.array(z.string())).optional(),
+  starred: z.enum(['1', 'true']).optional(),
+  /** Curator-only: leave out photos the curator has processed. */
+  unprocessed: z.enum(['1', 'true']).optional(),
+});
+
+function toArray(value: unknown): unknown {
+  if (value === undefined || value === null) return [];
+  return Array.isArray(value) ? value : [value];
+}
+
+/** The query string `PhotosQuerySchema` parses, for one page request. */
+export function encodePhotosQuery(input: PhotoPageQueryInput): URLSearchParams {
+  const params = new URLSearchParams();
+  if (input.cursor !== null) params.set('cursor', input.cursor);
+  if (input.limit !== undefined) params.set('limit', String(input.limit));
+  for (const year of input.filters.years ?? []) params.append('year', String(year));
+  for (const folder of input.filters.folders ?? []) params.append('folder', folder);
+  for (const folder of input.filters.excludeFolders ?? []) params.append('exclude', folder);
+  if (input.filters.starred) params.set('starred', '1');
+  if (input.filters.unprocessed) params.set('unprocessed', '1');
+  return params;
+}
+
+/** Filters as the server applied them. */
+export const ResolvedPhotoFiltersSchema = z.object({
+  years: z.array(z.number().int()).max(256),
+  folders: z.array(z.string().max(1024)).max(256),
+  excludeFolders: z.array(z.string().max(1024)).max(256),
+  /** The Starred album is part of the view. */
+  starred: z.boolean().optional(),
+});
+export type ResolvedPhotoFilters = z.output<typeof ResolvedPhotoFiltersSchema>;
 
 /**
  * Whether a folder's own photos are inside a folder selection.

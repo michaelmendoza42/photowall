@@ -15,25 +15,28 @@ import {
 
 /**
  * Curation state lives in its own folder, apart from the rebuildable
- * snapshot and thumbnail cache, so it can be backed up on its own and
- * shared between servers that read the same library:
+ * snapshot and thumbnail cache, so it can be backed up on its own:
  *
- *   albums.json      which folders are on display, and the default view
+ *   curation.db      the photo registry (permanent photo ids) and every
+ *                    per-photo record keyed by them: flags (starred,
+ *                    private, featured, reviewed, flagged), frames, light
+ *                    edits and review-scan measures; plus album settings.
+ *                    See store.ts.
  *   moves.log        one JSON line per photo move the app made
- *   edits.json       light edits, one recipe per photo path (originals are never changed)
  *   edits.log        one JSON line per edit saved or reverted
- *   starred.json     starred photos (Favorites)
- *   private.json     photos guests never see
- *   featured.json    each album's featured photo (at most one per folder)
- *   frames.json      the frame and mat the curator picked for a photo
- *   reviewed.json    photos the curator marked processed in review
- *   flagged.json     photos the curator flagged by hand for review
- *   review-scan.json what the review scan measured on each photo (faces, tilt)
  *   shares/<id>.json share links
  *   session-secret   signs curator sessions
  *   curator-pin      the PIN chosen on /curate, hashed (delete it to choose again)
  *   vip-pin          the VIP PIN that authorizes guests to see private photos, hashed
  *   setup-code       one-time code for choosing that PIN; also printed in the log
+ *   backups/         copies made before risky changes (pre-sqlite-*: the JSON files)
+ *
+ * Before curation.db, each store was a JSON file keyed by photo path
+ * (albums.json, starred.json, private.json, featured.json, frames.json,
+ * featured-frames.json, reviewed.json, flagged.json, edits.json,
+ * review-scan.json). The readers and writers for them below are kept for
+ * the one-time import into curation.db and its tests; the server never
+ * writes them now, and they stay in the folder for a rollback.
  */
 
 export const CURATION_SCHEMA_VERSION = 1;

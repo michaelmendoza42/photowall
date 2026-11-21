@@ -1,29 +1,12 @@
 import { createHash } from 'node:crypto';
 import path from 'node:path';
-import { z } from 'zod';
 import {
-  FOLDER_PATH_PATTERN,
+  SHARE_ID_PATTERN,
+  ShareRecordSchema,
   type ShareCreateRequest,
   type ShareRecord,
 } from '../../shared/api/curation.js';
 import { readJsonFile, writeFileAtomically } from './storage.js';
-
-const SHARE_ID_PATTERN = /^[A-Za-z0-9_-]{10}$/;
-
-const FolderPathSchema = z.string().max(1024).regex(FOLDER_PATH_PATTERN);
-
-export const ShareCreateSchema = z.object({
-  folders: z.array(FolderPathSchema).max(256),
-  excludeFolders: z.array(FolderPathSchema).max(256),
-  anchorPhotoId: z.string().regex(/^[0-9a-f]{1,64}$/).nullable(),
-  zoom: z.number().finite().positive().max(100).nullable(),
-  starred: z.boolean().optional(),
-});
-
-const ShareRecordSchema = ShareCreateSchema.extend({
-  id: z.string().regex(SHARE_ID_PATTERN),
-  createdAt: z.string().min(1),
-});
 
 /**
  * Share links: a short id for an album selection plus the photo the

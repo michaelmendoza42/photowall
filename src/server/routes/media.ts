@@ -2,7 +2,7 @@ import { createReadStream } from 'node:fs';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import {
-  DEFAULT_MEDIA_FORMAT,
+  MediaQuerySchema,
   MEDIA_BASE_PATH,
   mediaContentType,
   type MediaErrorResponse,
@@ -19,13 +19,7 @@ import {
   type MediaDiagnosticReason,
 } from '../media/media-diagnostics.js';
 import { registerMediaDiagnosticsRoute } from './media-diagnostics.js';
-
-const QuerySchema = z.object({
-  variant: z.enum(['thumb', 'wall', 'modal', 'detail']).default('wall'),
-  format: z.enum(['webp', 'jpeg']).default(DEFAULT_MEDIA_FORMAT),
-  /** `original` skips the edit; only the curator's editor asks for it. */
-  edit: z.enum(['original']).optional(),
-});
+import { roleOf } from './curation-role.js';
 
 const ParamsSchema = z.object({
   photoId: z.string().min(1),
@@ -70,7 +64,7 @@ export async function registerMediaRoutes(
         });
       }
 
-      const query = QuerySchema.safeParse(request.query ?? {});
+      const query = MediaQuerySchema.safeParse(request.query ?? {});
       if (!query.success) {
         const detail = query.error.issues
           .map((issue) => `${issue.path.join('.') || '(root)'}: ${issue.message}`)
@@ -95,7 +89,7 @@ export async function registerMediaRoutes(
       }
 
       // Photos this visitor can't see (in storage or hidden) don't exist for them.
-      const role = deps.curation.roleOf(request);
+      const role = roleOf(deps.curation.auth, request);
       const catalog = deps.curation.catalogFor(role);
       const photo = catalog?.byId.get(params.data.photoId);
       if (!photo) {

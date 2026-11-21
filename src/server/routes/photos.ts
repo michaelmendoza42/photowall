@@ -1,9 +1,7 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
-import { z } from 'zod';
 import {
-  PHOTOS_PAGE_DEFAULT_LIMIT,
-  PHOTOS_PAGE_MAX_LIMIT,
   PHOTOS_QUERY_PATH,
+  PhotosQuerySchema,
   type PhotosQueryResponse,
   type ResolvedPhotoFilters,
   type SnapshotChangedReason,
@@ -18,35 +16,7 @@ import {
 } from '../curation/catalog.js';
 import { decodeCursor, encodeCursor } from '../query/cursor.js';
 import { matchesFilters, slicePhotoPage } from '../query/photos.js';
-
-/**
- * Query-string contract for the paginated photo endpoint.
- *
- * Lists arrive as repeated query keys (e.g. `?year=2023&year=2024`).
- * `z.coerce.number` collapses to a single value when only one is sent
- * — `.preprocess` normalises both shapes into arrays before schema
- * validation.
- */
-const PhotosQuerySchema = z.object({
-  cursor: z.string().min(1).optional(),
-  limit: z.coerce
-    .number()
-    .int()
-    .min(1)
-    .max(PHOTOS_PAGE_MAX_LIMIT)
-    .default(PHOTOS_PAGE_DEFAULT_LIMIT),
-  year: z.preprocess(toArray, z.array(z.coerce.number().int())).optional(),
-  folder: z.preprocess(toArray, z.array(z.string())).optional(),
-  exclude: z.preprocess(toArray, z.array(z.string())).optional(),
-  starred: z.enum(['1', 'true']).optional(),
-  /** Curator-only: leave out photos the curator has processed. */
-  unprocessed: z.enum(['1', 'true']).optional(),
-});
-
-function toArray(value: unknown): unknown {
-  if (value === undefined || value === null) return [];
-  return Array.isArray(value) ? value : [value];
-}
+import { viewRoleOf } from './curation-role.js';
 
 export async function registerPhotoRoutes(
   app: FastifyInstance,
@@ -72,7 +42,7 @@ export async function registerPhotoRoutes(
       const params = parsed.data;
 
       const snapshot = deps.library.getActiveSnapshot();
-      const catalog = deps.curation.catalogFor(deps.curation.viewRoleOf(request));
+      const catalog = deps.curation.catalogFor(viewRoleOf(deps.curation.auth, request));
       if (!snapshot || !catalog) {
         // No snapshot means there's nothing for a cursor to resume
         // against either, so failing fast is correct.
@@ -109,7 +79,7 @@ export async function registerPhotoRoutes(
 
       // Only the curator's own catalog carries review state to filter on.
       const unprocessedOnly =
-        params.unprocessed !== undefined && deps.curation.viewRoleOf(request) === 'curator';
+        params.unprocessed !== undefined && viewRoleOf(deps.curation.auth, request) === 'curator';
       const selection = resolved.starred
         ? { photos: withStarred(catalog, resolved), filters: NO_FILTERS }
         : { photos: catalog.photos, filters: resolved };

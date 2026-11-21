@@ -39,6 +39,14 @@ async function main(): Promise<void> {
   const args = parseArgs(process.argv.slice(2));
   const dataRoot = path.resolve(process.env.PHOTO_WALL_HOST_DATA_PATH ?? '.photo-wall-data');
   const curationRoot = path.resolve(args.curation ?? path.join(dataRoot, 'curation'));
+  if (await fs.access(path.join(curationRoot, 'curation.db')).then(() => true, () => false)) {
+    // The JSON files below are only a pre-database backup now.
+    console.log(
+      'This curation folder uses curation.db: every scan matches moved photos and folders on its own,\n' +
+        'so there is nothing to reconcile. The JSON files here are a backup from before curation.db.',
+    );
+    return;
+  }
   const dataSnapshot = path.join(dataRoot, 'snapshot.json');
   const libraryRoot = path.resolve(
     args.library ??
