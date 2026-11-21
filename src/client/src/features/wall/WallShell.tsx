@@ -10,13 +10,8 @@ import {
   useInfinitePhotos,
 } from '../../hooks/useInfinitePhotos.js';
 import {
-  useAlbumCuration,
   useMovePhoto,
   usePhotoEdit,
-  useRescanLibrary,
-  useSetAlbumDisplay,
-  useSetDefaultView,
-  useSetDisplayDefaults,
   useSetPhotoFeatured,
   useSetPhotoFrame,
   useSetPhotoPrivate,
@@ -29,7 +24,6 @@ import { fetchReviewQueue } from '../../api/curation.js';
 import { queryKeys } from '../../hooks/queryKeys.js';
 import {
   isInHiddenFolder,
-  DEFAULT_WALL_DISPLAY,
   type FrameChoice,
   type FrameMat,
   type PhotoFeaturedConflictResponse,
@@ -39,13 +33,9 @@ import {
 import { ApiError } from '../../api/http.js';
 import type { PinEntry } from '../../app/routes.js';
 import { useCuratorSession } from './shell/useCuratorSession.js';
+import { useCuratorControls } from './shell/useCuratorControls.js';
+import { useWallDisplay } from './shell/useWallDisplay.js';
 import { useShareLink } from './shell/useShareLink.js';
-import {
-  effectiveWallDisplay,
-  readWallDisplayPreference,
-  writeWallDisplayPreference,
-  type WallDisplayPreference,
-} from '../../state/wallDisplay.js';
 import { resolvePhotoFrame } from './featuredFrames.js';
 import { findWallTile, pickUpOrigin, wallTileAspect } from './frameLift.js';
 import type { FramePickUp } from '../modal/useFramePickUp.js';
@@ -187,14 +177,7 @@ export function WallShell({ pinEntryRoute, shareId }: WallShellProps): JSX.Eleme
   const hasSnapshot = Boolean(statusQuery.data?.snapshotId);
   const curator = useCuratorSession({ pinEntryRoute, setControlsError });
   const { session, isCurator, canCurate, guestView } = curator;
-  // Wall spacing and photo-view frames: the curator's defaults, unless this
-  // viewer chose otherwise (remembered on this browser).
-  const [displayPreference, setDisplayPreference] = useState(() => readWallDisplayPreference());
-  const display = effectiveWallDisplay(session?.display ?? DEFAULT_WALL_DISPLAY, displayPreference);
-  const updateDisplayPreference = useCallback((next: WallDisplayPreference) => {
-    setDisplayPreference(next);
-    writeWallDisplayPreference(next);
-  }, []);
+  const { display, controls: wallControls } = useWallDisplay(session?.display);
   // The curator's own menu, and its review settings (scope and hiding
   // processed photos are remembered on this browser).
   const [curatorMenuOpen, setCuratorMenuOpen] = useState(false);
@@ -211,19 +194,15 @@ export function WallShell({ pinEntryRoute, shareId }: WallShellProps): JSX.Eleme
   const facetsQuery = useLibraryFacets(hasSnapshot, guestView);
   const curatorFacetsQuery = useLibraryFacets(hasSnapshot && guestView, false);
   const treeFacets = guestView ? curatorFacetsQuery.data : facetsQuery.data;
-  const albumsQuery = useAlbumCuration(isCurator);
-  const setDisplayDefaults = useSetDisplayDefaults();
-  const setAlbumDisplay = useSetAlbumDisplay();
-  const setDefaultView = useSetDefaultView();
   const movePhoto = useMovePhoto();
   const photoEdit = usePhotoEdit();
   const [editingPhoto, setEditingPhoto] = useState<PhotoQueryRecord | null>(null);
   // "Auto straighten" opens the editor running Auto: General.
   const [editAuto, setEditAuto] = useState<'general' | null>(null);
   const [editError, setEditError] = useState<string | null>(null);
-  const rescanLibrary = useRescanLibrary();
   const [toast, setToast] = useState<CurationToastState | null>(null);
   const dismissToast = useCallback(() => setToast(null), []);
+  const curatorControls = useCuratorControls({ isCurator, setControlsError, setToast });
   // Where this tab was before a reload; a share link in the address bar
   // takes over instead.
   const [initialSpot] = useState(() =>
@@ -605,49 +584,6 @@ export function WallShell({ pinEntryRoute, shareId }: WallShellProps): JSX.Eleme
     [updateLibraryRoot],
   );
 
-
-  const handleSetDisplay = useCallback(
-    (folder: string, onDisplay: boolean) => {
-      setControlsError(null);
-      setAlbumDisplay.mutate(
-        { folder, onDisplay },
-        { onError: (err) => setControlsError(`Could not update the album: ${err.message}`) },
-      );
-    },
-    [setAlbumDisplay],
-  );
-
-  const defaultViewFolders = albumsQuery.data?.defaultView;
-  const handleToggleDefault = useCallback(
-    (folder: string) => {
-      const current = defaultViewFolders ?? [];
-      const next = current.includes(folder)
-        ? current.filter((f) => f !== folder)
-        : [...current, folder];
-      setControlsError(null);
-      setDefaultView.mutate(
-        { folders: next },
-        { onError: (err) => setControlsError(`Could not update the default view: ${err.message}`) },
-      );
-    },
-    [defaultViewFolders, setDefaultView],
-  );
-
-  const defaultStarred = albumsQuery.data?.defaultStarred ?? false;
-  const handleToggleDefaultStarred = useCallback(() => {
-    setControlsError(null);
-    setDefaultView.mutate(
-      { folders: defaultViewFolders ?? [], starred: !defaultStarred },
-      { onError: (err) => setControlsError(`Could not update the default view: ${err.message}`) },
-    );
-  }, [defaultStarred, defaultViewFolders, setDefaultView]);
-
-  const handleRescan = useCallback(() => {
-    rescanLibrary.mutate(undefined, {
-      onSuccess: () => setToast({ message: 'Rescanning the library…' }),
-      onError: (err) => setToast({ message: `Rescan failed: ${err.message}`, tone: 'error' }),
-    });
-  }, [rescanLibrary]);
 
   const wallReady = screen.kind === 'ready' && Boolean(firstPage) && !photosQuery.hasNextPage;
 
@@ -1203,26 +1139,18 @@ export function WallShell({ pinEntryRoute, shareId }: WallShellProps): JSX.Eleme
         facets={treeFacets ?? null}
         curation={{
           session,
-          albums: albumsQuery.data ?? null,
+          albums: curatorControls.albums,
           onLogin: curator.onLogin,
           onChoosePin: curator.onChoosePin,
           onLogout: curator.onLogout,
-          onSetDisplay: handleSetDisplay,
-          onToggleDefault: handleToggleDefault,
-          onToggleDefaultStarred: handleToggleDefaultStarred,
+          onSetDisplay: curatorControls.onSetDisplay,
+          onToggleDefault: curatorControls.onToggleDefault,
+          onToggleDefaultStarred: curatorControls.onToggleDefaultStarred,
           pinEntry: curator.pinEntry,
           loginPending: curator.loginPending,
         }}
         share={share}
-        wall={{
-          spacing: display.spacing,
-          onSpacingChange: (spacing) => updateDisplayPreference({ ...displayPreference, spacing }),
-          lightboxFrames: display.lightboxFrames,
-          onLightboxFramesChange: (lightboxFrames) =>
-            updateDisplayPreference({ ...displayPreference, lightboxFrames }),
-          customized: Object.keys(displayPreference).length > 0,
-          onReset: () => updateDisplayPreference({}),
-        }}
+        wall={wallControls}
         errorMessage={controlsError}
       />
 
@@ -1237,16 +1165,11 @@ export function WallShell({ pinEntryRoute, shareId }: WallShellProps): JSX.Eleme
           onLogout={curator.onLogout}
           onSetVipPin={curator.onSetVipPin}
           vipPinPending={curator.vipPinPending}
-          onRescan={handleRescan}
-          rescanPending={rescanLibrary.isPending}
+          onRescan={curatorControls.onRescan}
+          rescanPending={curatorControls.rescanPending}
           previewAsGuest={guestView}
           onPreviewAsGuestChange={curator.onGuestPreviewChange}
-          onSetDisplayDefaults={(next) =>
-            setDisplayDefaults.mutate(next, {
-              onError: (err) =>
-                setToast({ message: `Could not save the defaults: ${err.message}`, tone: 'error' }),
-            })
-          }
+          onSetDisplayDefaults={curatorControls.onSetDisplayDefaults}
           review={{
             scope: reviewScope,
             onScopeChange: (scope) => {
