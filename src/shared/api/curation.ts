@@ -5,6 +5,7 @@
 // out of storage, and choosing the default view viewers see before they
 // pick albums themselves. Share links are open to everyone.
 
+import { z } from 'zod';
 import type { PhotoQueryRecord } from './photos.js';
 
 /** Name of the folder a hidden photo is moved into, inside its album. */
@@ -51,6 +52,9 @@ export function shareResourcePath(id: string): string {
  */
 export const FOLDER_PATH_PATTERN = /^(?!(?:.*\/)?\.\.?(?:\/|$))([^/]+(\/[^/]+)*)?$/u;
 
+/** A root-relative, forward-slash folder path in a request. */
+export const FolderPathSchema = z.string().max(1024).regex(FOLDER_PATH_PATTERN);
+
 /**
  * Request header a curator sends to see the wall as a guest would. It
  * changes only which photos come back, never what the curator may do.
@@ -76,13 +80,21 @@ export interface CurationSessionResponse {
   display: WallDisplaySettings;
 }
 
-export interface CurationLoginRequest {
-  pin: string;
-}
+/** A photo id in a request path. */
+export const PhotoParamsSchema = z.object({ photoId: z.string().regex(/^[0-9a-f]{1,64}$/) });
 
-export interface VipPinRequest {
-  pin: string;
-}
+export const CurationLoginRequestSchema = z.object({ pin: z.string().min(1).max(256) });
+export type CurationLoginRequest = z.input<typeof CurationLoginRequestSchema>;
+
+export const VipPinRequestSchema = z.object({ pin: z.string().trim().min(4).max(256) });
+export type VipPinRequest = z.input<typeof VipPinRequestSchema>;
+
+/** Choosing the curator PIN on a server without one, proven by the setup code. */
+export const ChoosePinRequestSchema = z.object({
+  pin: z.string().trim().min(4).max(256),
+  code: z.string().min(1).max(64),
+});
+export type ChoosePinRequest = z.input<typeof ChoosePinRequestSchema>;
 
 export interface AlbumCurationResponse {
   /** Folders whose own photos viewers can see. Everything else is in storage. */
@@ -95,25 +107,25 @@ export interface AlbumCurationResponse {
   display: WallDisplaySettings;
 }
 
-export interface AlbumDisplayUpdateRequest {
+export const AlbumDisplayUpdateRequestSchema = z.object({
   /** The folder to change, together with every folder beneath it. */
-  folder: string;
-  onDisplay: boolean;
-}
+  folder: FolderPathSchema,
+  onDisplay: z.boolean(),
+});
+export type AlbumDisplayUpdateRequest = z.input<typeof AlbumDisplayUpdateRequestSchema>;
 
-export interface DefaultViewUpdateRequest {
-  folders: string[];
+export const DefaultViewUpdateRequestSchema = z.object({
+  folders: z.array(FolderPathSchema).max(256),
   /** Include the Starred album; unchanged when left out. */
-  starred?: boolean;
-}
+  starred: z.boolean().optional(),
+});
+export type DefaultViewUpdateRequest = z.input<typeof DefaultViewUpdateRequestSchema>;
 
-export interface PhotoStarRequest {
-  starred: boolean;
-}
+export const PhotoStarRequestSchema = z.object({ starred: z.boolean() });
+export type PhotoStarRequest = z.input<typeof PhotoStarRequestSchema>;
 
-export interface PhotoPrivateRequest {
-  private: boolean;
-}
+export const PhotoPrivateRequestSchema = z.object({ private: z.boolean() });
+export type PhotoPrivateRequest = z.input<typeof PhotoPrivateRequestSchema>;
 
 /**
  * Standard frames a photo can hang in, on a framed wall, in the photo view
@@ -189,23 +201,34 @@ export function curationPhotoFramePath(photoId: string): string {
   return `/api/curation/photos/${encodeURIComponent(photoId)}/frame`;
 }
 
-export interface PhotoFrameRequest {
-  frame: FrameChoice;
-  mat: FrameMat;
-}
+export const FrameChoiceSchema = z.enum(FRAME_CHOICES as [FrameChoice, ...FrameChoice[]]);
 
-export interface PhotoFeaturedRequest {
-  featured: boolean;
+export const PhotoFrameRequestSchema = z.object({ frame: FrameChoiceSchema, mat: z.enum(FRAME_MATS) });
+export type PhotoFrameRequest = z.input<typeof PhotoFrameRequestSchema>;
+
+/** Changes to the wall display defaults; left-out fields are unchanged. */
+export const DisplayDefaultsRequestSchema = z
+  .object({
+    spacing: z.enum(WALL_SPACINGS),
+    lightboxFrames: z.boolean(),
+    randomFrames: z.enum(RANDOM_FRAME_POOLS),
+  })
+  .partial();
+export type DisplayDefaultsRequest = z.input<typeof DisplayDefaultsRequestSchema>;
+
+export const PhotoFeaturedRequestSchema = z.object({
+  featured: z.boolean(),
   /** Replace the album's current featured photo, if it has one. */
-  replace?: boolean;
+  replace: z.boolean().optional(),
   /**
    * Its frame; featuring without one keeps the current frame, or uses
    * `random` for a newly featured photo.
    */
-  frame?: FrameChoice;
+  frame: FrameChoiceSchema.optional(),
   /** Its mat; kept when left out. */
-  mat?: FrameMat;
-}
+  mat: z.enum(FRAME_MATS).optional(),
+});
+export type PhotoFeaturedRequest = z.input<typeof PhotoFeaturedRequestSchema>;
 
 /**
  * 409 reply to featuring a photo whose album already has a featured photo
@@ -256,20 +279,26 @@ export interface CurationErrorResponse {
   detail?: string;
 }
 
-export interface ShareCreateRequest {
-  folders: string[];
-  excludeFolders: string[];
-  /** Photo the wall centers on when the link opens. */
-  anchorPhotoId: string | null;
-  zoom: number | null;
-  /** The view includes the Starred album. */
-  starred?: boolean;
-}
+export const SHARE_ID_PATTERN = /^[A-Za-z0-9_-]{10}$/;
 
-export interface ShareRecord extends ShareCreateRequest {
-  id: string;
-  createdAt: string;
-}
+export const ShareCreateRequestSchema = z.object({
+  folders: z.array(FolderPathSchema).max(256),
+  excludeFolders: z.array(FolderPathSchema).max(256),
+  /** Photo the wall centers on when the link opens. */
+  anchorPhotoId: z.string().regex(/^[0-9a-f]{1,64}$/).nullable(),
+  zoom: z.number().finite().positive().max(100).nullable(),
+  /** The view includes the Starred album. */
+  starred: z.boolean().optional(),
+});
+export type ShareCreateRequest = z.input<typeof ShareCreateRequestSchema>;
+
+export const ShareRecordSchema = ShareCreateRequestSchema.extend({
+  id: z.string().regex(SHARE_ID_PATTERN),
+  createdAt: z.string().min(1),
+});
+export type ShareRecord = z.input<typeof ShareRecordSchema>;
+
+export const ShareParamsSchema = z.object({ id: z.string().min(1).max(64) });
 
 /**
  * Segment depth of the deepest `_hidden` folder on `directoryPath`

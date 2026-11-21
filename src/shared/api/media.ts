@@ -8,6 +8,7 @@
 // requiring a manual purge.
 
 /** URL prefix for the per-photo media endpoint. */
+import { z } from 'zod';
 export const MEDIA_BASE_PATH = '/api/media';
 
 /** Resource path: `/api/media/:photoId?variant=...&format=...`. */
@@ -56,6 +57,14 @@ export type MediaFormat = 'webp' | 'jpeg';
 export const MEDIA_FORMAT_VALUES: readonly MediaFormat[] = ['webp', 'jpeg'];
 
 export const DEFAULT_MEDIA_FORMAT: MediaFormat = 'webp';
+
+/** Query string of a media request (`mediaResourcePath` builds it). */
+export const MediaQuerySchema = z.object({
+  variant: z.enum(MEDIA_VARIANT_VALUES as [MediaVariant, ...MediaVariant[]]).default('wall'),
+  format: z.enum(MEDIA_FORMAT_VALUES as [MediaFormat, ...MediaFormat[]]).default(DEFAULT_MEDIA_FORMAT),
+  /** `original` skips the edit; only the curator's editor asks for it. */
+  edit: z.enum(['original']).optional(),
+});
 
 /** Single tuning point for initial/overview thumbnail sharpness. */
 export const THUMBNAIL_LONG_EDGE_PX = 512;

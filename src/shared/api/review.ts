@@ -8,7 +8,8 @@
 // marked processed. Processed photos leave the queue, unless flagged by
 // hand.
 
-import type { PhotoQueryRecord, ResolvedPhotoFilters } from './photos.js';
+import { z } from 'zod';
+import { ResolvedPhotoFiltersSchema, type PhotoQueryRecord } from './photos.js';
 
 export const REVIEW_STATUS_PATH = '/api/curation/review';
 export const REVIEW_SCAN_PATH = '/api/curation/review/scan';
@@ -111,9 +112,17 @@ export interface ReviewStatusResponse {
 }
 
 /** Scan or queue the photos these filters select; omitted means the whole library. */
-export interface ReviewScopeRequest {
-  filters?: ResolvedPhotoFilters;
-}
+export const ReviewScopeRequestSchema = z.object({ filters: ResolvedPhotoFiltersSchema.optional() });
+export type ReviewScopeRequest = z.input<typeof ReviewScopeRequestSchema>;
+
+/** GET passes the scope as one JSON query parameter. */
+export const ReviewScopeQuerySchema = z.object({ filters: z.string().max(65536).optional() });
+
+export const ReviewProcessedRequestSchema = z.object({ processed: z.boolean() });
+export type ReviewProcessedRequest = z.input<typeof ReviewProcessedRequestSchema>;
+
+export const ReviewFlagRequestSchema = z.object({ flagged: z.boolean() });
+export type ReviewFlagRequest = z.input<typeof ReviewFlagRequestSchema>;
 
 export interface ReviewQueueResponse {
   photos: PhotoQueryRecord[];

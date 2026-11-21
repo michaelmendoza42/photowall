@@ -1,33 +1,23 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
-import { z } from 'zod';
 import {
   REVIEW_QUEUE_PATH,
   REVIEW_SCAN_PATH,
   REVIEW_STATUS_PATH,
   type ReviewQueueResponse,
   type ReviewStatusResponse,
+  ReviewFlagRequestSchema,
+  ReviewProcessedRequestSchema,
+  ReviewScopeQuerySchema,
+  ReviewScopeRequestSchema,
 } from '../../shared/api/review.js';
-import type { CurationErrorResponse } from '../../shared/api/curation.js';
-import type { ResolvedPhotoFilters } from '../../shared/api/photos.js';
+import { PhotoParamsSchema, type CurationErrorResponse } from '../../shared/api/curation.js';
+import { ResolvedPhotoFiltersSchema, type ResolvedPhotoFilters } from '../../shared/api/photos.js';
 import type { CatalogPhoto } from '../curation/catalog.js';
 import type { CurationService } from '../curation/service.js';
 import { toQueryRecord } from '../query/photos.js';
 import { DETECTOR_VERSION } from '../review/detect.js';
 import type { ReviewScanner } from '../review/scanner.js';
 import { selectedPhotos } from './photos.js';
-
-const FiltersSchema = z.object({
-  years: z.array(z.number().int()).max(256),
-  folders: z.array(z.string().max(1024)).max(256),
-  excludeFolders: z.array(z.string().max(1024)).max(256),
-  starred: z.boolean().optional(),
-});
-const ScopeSchema = z.object({ filters: FiltersSchema.optional() });
-/** GET passes the scope as one JSON query parameter. */
-const ScopeQuerySchema = z.object({ filters: z.string().max(65536).optional() });
-const PhotoParamsSchema = z.object({ photoId: z.string().regex(/^[0-9a-f]{1,64}$/) });
-const ProcessedSchema = z.object({ processed: z.boolean() });
-const FlagSchema = z.object({ flagged: z.boolean() });
 
 /**
  * Review: the scan (started only by the curator), the queue it feeds,
@@ -59,11 +49,11 @@ export async function registerReviewRoutes(
   };
 
   const queryScope = (request: FastifyRequest): ResolvedPhotoFilters | undefined | 'invalid' => {
-    const query = ScopeQuerySchema.safeParse(request.query ?? {});
+    const query = ReviewScopeQuerySchema.safeParse(request.query ?? {});
     if (!query.success) return 'invalid';
     if (query.data.filters === undefined) return undefined;
     try {
-      const filters = FiltersSchema.safeParse(JSON.parse(query.data.filters));
+      const filters = ResolvedPhotoFiltersSchema.safeParse(JSON.parse(query.data.filters));
       return filters.success ? filters.data : 'invalid';
     } catch {
       return 'invalid';
@@ -104,7 +94,7 @@ export async function registerReviewRoutes(
   // Scan the unprocessed photos in scope that haven't been measured yet.
   app.post(REVIEW_SCAN_PATH, async (request, reply) => {
     if (!requireCurator(request, reply)) return reply;
-    const body = ScopeSchema.safeParse(request.body ?? {});
+    const body = ReviewScopeRequestSchema.safeParse(request.body ?? {});
     if (!body.success) return sendError(reply, 400, { error: 'review_scope_invalid' });
     const photos = scopePhotos(body.data.filters);
     if (!photos) return sendError(reply, 409, { error: 'snapshot_unavailable' });
@@ -131,8 +121,8 @@ export async function registerReviewRoutes(
   });
 
   for (const [route, schema] of [
-    ['processed', ProcessedSchema],
-    ['flag', FlagSchema],
+    ['processed', ReviewProcessedRequestSchema],
+    ['flag', ReviewFlagRequestSchema],
   ] as const) {
     app.post(`/api/curation/photos/:photoId/${route}`, async (request, reply) => {
       if (!requireCurator(request, reply)) return reply;
