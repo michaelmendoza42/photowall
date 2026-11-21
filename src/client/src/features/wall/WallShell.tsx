@@ -31,7 +31,7 @@ import {
   useReviewScan,
   useReviewStatus,
 } from '../../hooks/useCuration.js';
-import { createShare, fetchReviewQueue, fetchShare } from '../../api/curation.js';
+import { fetchReviewQueue } from '../../api/curation.js';
 import { queryKeys } from '../../hooks/queryKeys.js';
 import {
   isInHiddenFolder,
@@ -43,12 +43,8 @@ import {
   type WallSpacing,
 } from '../../../../shared/api/curation.js';
 import { ApiError } from '../../api/http.js';
-import {
-  clearShareParam,
-  leavePinRoute,
-  shareLinkUrl,
-  type PinEntry,
-} from '../../app/routes.js';
+import { leavePinRoute, type PinEntry } from '../../app/routes.js';
+import { useShareLink } from './shell/useShareLink.js';
 import {
   effectiveWallDisplay,
   readWallDisplayPreference,
@@ -254,12 +250,6 @@ export function WallShell({ pinEntryRoute, shareId }: WallShellProps): JSX.Eleme
   const rescanLibrary = useRescanLibrary();
   const [toast, setToast] = useState<CurationToastState | null>(null);
   const dismissToast = useCallback(() => setToast(null), []);
-  const [shareUrl, setShareUrl] = useState<string | null>(null);
-  const [sharePending, setSharePending] = useState(false);
-  // A share link opened on load: the photo to center once the wall is up.
-  const pendingShareAnchorRef = useRef<{ photoId: string; zoom: number | null } | null>(
-    null,
-  );
   // Where this tab was before a reload; a share link in the address bar
   // takes over instead.
   const [initialSpot] = useState(() =>
@@ -745,57 +735,20 @@ export function WallShell({ pinEntryRoute, shareId }: WallShellProps): JSX.Eleme
     });
   }, [rescanLibrary]);
 
-  // Share the albums the wall is showing (the default view included)
-  // and the photo in the middle of the screen.
-  const appliedFilters = firstPage?.appliedFilters;
-  const handleShare = useCallback(() => {
-    const view = focusNavigatorRef.current?.currentView() ?? { photoId: null, zoom: null };
-    setSharePending(true);
-    setControlsError(null);
-    createShare({
-      folders: appliedFilters?.folders ?? filters.folders,
-      excludeFolders: appliedFilters?.excludeFolders ?? filters.excludeFolders,
-      anchorPhotoId: view.photoId,
-      zoom: view.zoom,
-      ...((appliedFilters?.starred ?? filters.starred) ? { starred: true } : {}),
-    })
-      .then((record) => {
-        const url = shareLinkUrl(record.id);
-        setShareUrl(url);
-        // The clipboard API needs a secure context; over plain LAN http
-        // the link stays in the box to copy by hand.
-        void navigator.clipboard?.writeText(url).catch(() => undefined);
-      })
-      .catch((err: Error) => setControlsError(`Could not make a share link: ${err.message}`))
-      .finally(() => setSharePending(false));
-  }, [appliedFilters, filters.folders, filters.excludeFolders, filters.starred]);
-
-  // Open a share link: adopt its albums, then center its photo once the
-  // wall has laid out. The link is dropped from the address bar so a
-  // reload keeps whatever the viewer does next.
-  const shareOpenedRef = useRef(false);
-  useEffect(() => {
-    const id = shareId;
-    if (!id || shareOpenedRef.current) return;
-    shareOpenedRef.current = true;
-    clearShareParam();
-    fetchShare(id)
-      .then((record) => {
-        if (record.anchorPhotoId) {
-          pendingShareAnchorRef.current = { photoId: record.anchorPhotoId, zoom: record.zoom };
-        }
-        setFilters({
-          years: [],
-          folders: [...record.folders].sort(),
-          excludeFolders: [...record.excludeFolders].sort(),
-          ...(record.starred ? { starred: true } : {}),
-        });
-      })
-      .catch(() => setToast({ message: 'That share link no longer exists.', tone: 'error' }));
-    // Only the share the page opened with.
-  }, []);
-
   const wallReady = screen.kind === 'ready' && Boolean(firstPage) && !photosQuery.hasNextPage;
+
+  const share = useShareLink({
+    shareId,
+    appliedFilters: firstPage?.appliedFilters,
+    filters,
+    setFilters,
+    wallReady,
+    photos,
+    photosByIdRef,
+    focusNavigatorRef,
+    setControlsError,
+    setToast,
+  });
 
   // A new spacing re-lays out the whole wall: fade to black, switch
   // underneath, fade back, so the photos jumping about never shows. Before
@@ -831,18 +784,6 @@ export function WallShell({ pinEntryRoute, shareId }: WallShellProps): JSX.Eleme
       window.clearTimeout(timer);
     };
   }, [display.spacing, shownSpacing, wallReady]);
-  useEffect(() => {
-    const anchor = pendingShareAnchorRef.current;
-    if (!wallReady || !anchor || !photosByIdRef.current.has(anchor.photoId)) return undefined;
-    // Let the wall view finish its own first centering first.
-    const frame = requestAnimationFrame(() => {
-      if (focusNavigatorRef.current?.centerOn(anchor.photoId, anchor.zoom)) {
-        pendingShareAnchorRef.current = null;
-      }
-    });
-    return () => cancelAnimationFrame(frame);
-  }, [wallReady, photos]);
-
   // A reload comes back to the same spot on the wall, and reopens the
   // photo that was open, unless a share link takes over. Saved per tab
   // when the page goes away.
@@ -1358,7 +1299,7 @@ export function WallShell({ pinEntryRoute, shareId }: WallShellProps): JSX.Eleme
           pinEntry,
           loginPending: curatorLogin.isPending || choosePin.isPending,
         }}
-        share={{ onShare: handleShare, pending: sharePending, url: shareUrl }}
+        share={share}
         wall={{
           spacing: display.spacing,
           onSpacingChange: (spacing) => updateDisplayPreference({ ...displayPreference, spacing }),
