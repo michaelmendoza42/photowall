@@ -16,10 +16,7 @@ import {
   useSetPhotoPrivate,
   useStarPhoto,
   useReviewMark,
-  useReviewScan,
-  useReviewStatus,
 } from '../../hooks/useCuration.js';
-import { fetchReviewQueue } from '../../api/curation.js';
 import { queryKeys } from '../../hooks/queryKeys.js';
 import {
   isInHiddenFolder,
@@ -38,6 +35,7 @@ import { useSpacingVeil } from './shell/useSpacingVeil.js';
 import { derivePhotoPageData, useWallPhotos } from './shell/useWallPhotos.js';
 import { useFocusedPhotoSession } from './shell/useFocusedPhotoSession.js';
 import { useEditorSession } from './shell/useEditorSession.js';
+import { useReview, useReviewSettings } from './shell/useReview.js';
 import { useWallSpotPersistence } from './shell/useWallSpotPersistence.js';
 import { useShareLink } from './shell/useShareLink.js';
 import { resolvePhotoFrame } from './featuredFrames.js';
@@ -132,14 +130,7 @@ export function WallShell({ pinEntryRoute, shareId }: WallShellProps): JSX.Eleme
   // The curator's own menu, and its review settings (scope and hiding
   // processed photos are remembered on this browser).
   const [curatorMenuOpen, setCuratorMenuOpen] = useState(false);
-  const [reviewScope, setReviewScope] = useState<ReviewScope>(() =>
-    readStored(REVIEW_SCOPE_STORAGE_KEY) === 'library' ? 'library' : 'wall',
-  );
-  const [hideProcessed, setHideProcessed] = useState(
-    () => readStored(HIDE_PROCESSED_STORAGE_KEY) === 'true',
-  );
-  // Flag mode: clicking a photo on the wall flags it for review instead of opening it.
-  const [flagMode, setFlagMode] = useState(false);
+  const reviewSettings = useReviewSettings();
   // The wall uses the guest's facets while previewing; the album tree
   // keeps the curator's own, so closed albums can still be opened.
   const facetsQuery = useLibraryFacets(hasSnapshot, guestView);
@@ -184,7 +175,7 @@ export function WallShell({ pinEntryRoute, shareId }: WallShellProps): JSX.Eleme
   const queryClient = useQueryClient();
   const { photosQuery, pages, photos, firstPage, selectionKey, onLoadMore } = useWallPhotos({
     filters,
-    unprocessedOnly: hideProcessed && canCurate && !guestView,
+    unprocessedOnly: reviewSettings.hideProcessed && canCurate && !guestView,
     enabled: hasSnapshot,
     guestView,
     statusSnapshotId: statusQuery.data?.snapshotId ?? null,
@@ -211,25 +202,20 @@ export function WallShell({ pinEntryRoute, shareId }: WallShellProps): JSX.Eleme
   } = photoView;
   const editorSession = useEditorSession({ onSaved: photoView.applyChange, setToast });
   const { editingPhoto } = editorSession;
+  const closeCuratorMenu = useCallback(() => setCuratorMenuOpen(false), []);
+  const review = useReview({
+    canCurate,
+    appliedFilters: firstPage?.appliedFilters ?? null,
+    settings: reviewSettings,
+    curatorMenuOpen,
+    closeCuratorMenu,
+    photoView,
+    reviewMark,
+    setToast,
+    onAutoStraighten: editorSession.openAuto,
+  });
+  const { flagMode, setFlagMode } = review;
 
-  // Review covers the albums on the wall, or the whole library.
-  const reviewFilters = reviewScope === 'wall' ? (firstPage?.appliedFilters ?? null) : null;
-  const reviewStatus = useReviewStatus(canCurate, reviewFilters);
-  const reviewScan = useReviewScan();
-  // Opening the menu shows fresh counts (another tab may have changed them).
-  const refetchReviewStatus = reviewStatus.refetch;
-  useEffect(() => {
-    if (curatorMenuOpen && canCurate) void refetchReviewStatus();
-  }, [curatorMenuOpen, canCurate, refetchReviewStatus]);
-  // A finished scan has new flags for the wall's photos.
-  const scanRunning = reviewStatus.data?.scan.running === true;
-  const wasScanningRef = useRef(false);
-  useEffect(() => {
-    if (wasScanningRef.current && !scanRunning) {
-      void queryClient.invalidateQueries({ queryKey: ['photos'] });
-    }
-    wasScanningRef.current = scanRunning;
-  }, [scanRunning, queryClient]);
   const groupedFoundation = useMemo(() => {
     if (!firstPage) return null;
     return deriveGroupedWallFoundation({
@@ -603,111 +589,6 @@ export function WallShell({ pinEntryRoute, shareId }: WallShellProps): JSX.Eleme
     return () => openEditor(focusedPhotoRecord);
   }, [focusedPhotoRecord, isCurator, openEditor]);
 
-  // Flag mode: a click on the wall flags the photo (or unflags it).
-  const toggleFlag = useCallback(
-    (photo: PhotoQueryRecord) => {
-      const flagged = photo.review?.flags.includes('manual') === true;
-      const mark = (on: boolean, undoable: boolean) =>
-        reviewMark.mutate(
-          { photoId: photo.id, flagged: on },
-          {
-            onSuccess: () =>
-              setToast({
-                message: `${on ? 'Flagged' : 'Unflagged'}: ${photo.filename}`,
-                ...(undoable ? { actionLabel: 'Undo', onAction: () => mark(!on, false) } : {}),
-              }),
-            onError: (err) =>
-              setToast({ message: `Could not flag ${photo.filename}: ${err.message}`, tone: 'error' }),
-          },
-        );
-      mark(!flagged, true);
-    },
-    [reviewMark.mutate],
-  );
-
-  // F turns flag mode on and off while the wall has the keyboard.
-  useEffect(() => {
-    if (!canCurate) return undefined;
-    function onKeyDown(event: KeyboardEvent): void {
-      if (event.key !== 'f' && event.key !== 'F') return;
-      if (event.altKey || event.ctrlKey || event.metaKey) return;
-      if (focusedPhotoIdRef.current || isTypingTarget(event.target)) return;
-      setFlagMode((on) => !on);
-    }
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [canCurate]);
-  useEffect(() => {
-    if (!canCurate) setFlagMode(false);
-  }, [canCurate]);
-
-  const [reviewLoading, setReviewLoading] = useState(false);
-  const handleStartReview = useCallback(() => {
-    setReviewLoading(true);
-    fetchReviewQueue(reviewFilters)
-      .then(({ photos: queued }) => {
-        const first = queued[0];
-        if (!first) {
-          setToast({ message: 'Nothing to review.' });
-          return;
-        }
-        setCuratorMenuOpen(false);
-        setFlagMode(false);
-        photoView.startQueue(queued);
-      })
-      .catch((err: Error) =>
-        setToast({ message: `Could not load the review queue: ${err.message}`, tone: 'error' }),
-      )
-      .finally(() => setReviewLoading(false));
-  }, [reviewFilters, photoView.startQueue]);
-
-
-  // Step on through the queue, or finish it.
-  const advanceReview = useCallback(() => {
-    const queue = reviewQueueRef.current;
-    if (!queue) return;
-    if (queue.index + 1 < queue.photos.length) {
-      handleFocusStep('next');
-      return;
-    }
-    handlePhotoClose();
-    setToast({ message: `Review done: ${queue.photos.length} ${queue.photos.length === 1 ? 'photo' : 'photos'}` });
-  }, [handleFocusStep, handlePhotoClose]);
-
-  const curatorReview = useMemo(() => {
-    if (!focusedPhotoRecord || !canCurate) return undefined;
-    const photo = focusedPhotoRecord;
-    const state = photo.review;
-    const processed = state?.processed === true;
-    const flagged = state?.flags.includes('manual') === true;
-    const mark = (input: { processed: boolean } | { flagged: boolean }, then?: () => void) =>
-      reviewMark.mutate(
-        { photoId: photo.id, ...input },
-        {
-          onSuccess: (result) => {
-            setFocusedPhoto((prev) => updateFocusedPhoto(prev, result.photo));
-            then?.();
-          },
-          onError: (err) =>
-            setToast({ message: `Could not change ${photo.filename}: ${err.message}`, tone: 'error' }),
-        },
-      );
-    return {
-      flags: state?.flags ?? [],
-      ...(state?.tiltDeg !== undefined ? { tiltDeg: state.tiltDeg } : {}),
-      processed,
-      flagged,
-      pending: reviewMark.isPending,
-      ...(reviewQueue
-        ? { queue: { position: reviewQueue.index + 1, total: reviewQueue.photos.length } }
-        : {}),
-      onToggleProcessed: () => mark({ processed: !processed }),
-      // Reviewing: mark it processed (if it isn't yet) and move on.
-      onDone: () => (processed ? advanceReview() : mark({ processed: true }, advanceReview)),
-      onToggleFlag: () => mark({ flagged: !flagged }),
-      onAutoStraighten: () => editorSession.openAuto(photo),
-    };
-  }, [focusedPhotoRecord, canCurate, reviewMark.mutate, reviewMark.isPending, reviewQueue, advanceReview, editorSession.openAuto]);
 
 
   // Featured photos the wall draws as hero tiles: not those showing in
@@ -739,7 +620,7 @@ export function WallShell({ pinEntryRoute, shareId }: WallShellProps): JSX.Eleme
     onStatsChange: setWallStats,
     camera,
     onCameraChange: setCamera,
-    onPhotoOpen: flagMode && canCurate ? toggleFlag : handlePhotoOpen,
+    onPhotoOpen: flagMode && canCurate ? review.toggleFlag : handlePhotoOpen,
     isModalOpen: focusedPhoto.photo !== null,
     keepHoverPop:
       focusedPhoto.photo !== null && !editingPhoto && pickUpEnabled && !photoView.pickUpTaken,
@@ -838,33 +719,7 @@ export function WallShell({ pinEntryRoute, shareId }: WallShellProps): JSX.Eleme
           previewAsGuest={guestView}
           onPreviewAsGuestChange={curator.onGuestPreviewChange}
           onSetDisplayDefaults={curatorControls.onSetDisplayDefaults}
-          review={{
-            scope: reviewScope,
-            onScopeChange: (scope) => {
-              setReviewScope(scope);
-              writeStored(REVIEW_SCOPE_STORAGE_KEY, scope);
-            },
-            status: reviewStatus.data ?? null,
-            onScan: () =>
-              reviewScan.mutate(
-                { start: true, filters: reviewFilters },
-                {
-                  onError: (err) =>
-                    setToast({ message: `Could not start the scan: ${err.message}`, tone: 'error' }),
-                },
-              ),
-            onStopScan: () => reviewScan.mutate({ start: false }),
-            scanPending: reviewScan.isPending,
-            onStartReview: handleStartReview,
-            reviewPending: reviewLoading,
-            flagMode,
-            onFlagModeChange: setFlagMode,
-            hideProcessed,
-            onHideProcessedChange: (on) => {
-              setHideProcessed(on);
-              writeStored(HIDE_PROCESSED_STORAGE_KEY, String(on));
-            },
-          }}
+          review={review.controls}
         />
       )}
 
@@ -904,7 +759,7 @@ export function WallShell({ pinEntryRoute, shareId }: WallShellProps): JSX.Eleme
             pickUpEnabled ? photoView.pickUp : undefined
           }
           curatorPrivate={curatorPrivate}
-          review={curatorReview}
+          review={review.photoReview}
           sourceAlbum={
             focusedFromBestOf || reviewQueue ? photoAlbumName(focusedPhoto.photo) : undefined
           }
@@ -937,32 +792,7 @@ export function WallShell({ pinEntryRoute, shareId }: WallShellProps): JSX.Eleme
   );
 }
 
-const REVIEW_SCOPE_STORAGE_KEY = 'photo-wall.review-scope';
-const HIDE_PROCESSED_STORAGE_KEY = 'photo-wall.hide-processed';
 
-function readStored(key: string): string | null {
-  try {
-    return window.localStorage.getItem(key);
-  } catch {
-    return null;
-  }
-}
-
-function writeStored(key: string, value: string): void {
-  try {
-    window.localStorage.setItem(key, value);
-  } catch {
-    // Private mode or storage off: the setting lasts until reload.
-  }
-}
-
-/** Typing in a field: keys are text, not shortcuts. */
-function isTypingTarget(target: EventTarget | null): boolean {
-  return (
-    target instanceof HTMLElement &&
-    (target.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName))
-  );
-}
 
 /** The album's current featured photo, when featuring failed because of it. */
 function featuredConflictPhoto(err: unknown): PhotoQueryRecord | null {
