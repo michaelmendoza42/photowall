@@ -16,7 +16,7 @@ npm run test:browser       # Playwright; webServer runs fixtures:generate + buil
 npx playwright test playwright/wheel-momentum.spec.ts --project=chromium-desktop   # one spec
 npm run build && npm start # production build (dist/client + dist/server) and run
 npm run curation:migrate   # dry run of the one-time JSON → curation.db import the server does on first start
-npm run curation:reconcile # only for a curation folder from before curation.db; scans re-key moved photos on their own now
+npm run curation:reconcile # folders still on JSON only: re-key every path-keyed curation file after moving library folders (dry run; add -- --apply). With curation.db, scans do this on their own
 npm run viz:packer         # packer visualizer on :5202: the framed wall step by step, seams and measures (library albums via VIZ_API, default :5200)
 npm run report:packer      # the visualizer's measures over a fixed set of walls, with a score to compare packer changes by
 ```

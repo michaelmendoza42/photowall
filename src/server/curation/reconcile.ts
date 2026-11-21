@@ -4,9 +4,8 @@ import { photoIdFromPath } from '../scanner/walk.js';
 /**
  * Re-keys curation state after the library was reorganized outside the app.
  *
- * Stars, private flags, edits, album settings and share links all name
- * photos and folders by root-relative path, so moving or renaming folders
- * on disk orphans them. Each orphaned photo path is matched to where the
+ * Every curation file names photos or folders by root-relative path (see
+ * storage.ts), so moving or renaming folders on disk orphans them. Each orphaned photo path is matched to where the
  * same file lives now:
  *
  *  - same filename and, when the old size is known, same size;
@@ -28,14 +27,20 @@ export interface FileFingerprint {
 /** Root-relative photo path → fingerprint. */
 export type LibraryIndex = ReadonlyMap<string, FileFingerprint>;
 
-export interface CurationState {
-  starred: ReadonlySet<string>;
-  private: ReadonlySet<string>;
-  edits: Readonly<Record<string, unknown>>;
-  onDisplay: readonly string[];
-  defaultView: readonly string[];
-  shares: readonly ShareRefs[];
-}
+/** Curation kept as a list of photo paths. */
+export const PATH_SETS = ['starred', 'private', 'featured', 'reviewed', 'flagged'] as const;
+export type PathSet = (typeof PATH_SETS)[number];
+
+/** Curation kept as a value per photo path. */
+export const PATH_RECORDS = ['edits', 'frames', 'legacyFeaturedFrames', 'reviewScan'] as const;
+export type PathRecord = (typeof PATH_RECORDS)[number];
+
+export type CurationState = Record<PathSet, ReadonlySet<string>> &
+  Record<PathRecord, Readonly<Record<string, unknown>>> & {
+    onDisplay: readonly string[];
+    defaultView: readonly string[];
+    shares: readonly ShareRefs[];
+  };
 
 export interface ShareRefs {
   id: string;
@@ -57,8 +62,12 @@ export type FolderResolution =
 export interface ReconcilePlan {
   photos: Map<string, PhotoResolution>;
   folders: Map<string, FolderResolution>;
-  /** Edits left on their old path because a new location already has one. */
-  editConflicts: { from: string; to: string }[];
+  /**
+   * Entries left on their old path because the new location already has
+   * one: an edit, frame or scan result for that photo, or a featured
+   * photo for that folder.
+   */
+  conflicts: { file: PathRecord | 'featured'; from: string; to: string }[];
   next: CurationState;
 }
 
@@ -75,7 +84,10 @@ export async function planReconcile(input: {
   const byName = indexByName(current);
   const bySizeMtime = indexBySizeMtime(current);
 
-  const photoPaths = new Set([...state.starred, ...state.private, ...Object.keys(state.edits)]);
+  const photoPaths = new Set([
+    ...PATH_SETS.flatMap((name) => [...state[name]]),
+    ...PATH_RECORDS.flatMap((name) => Object.keys(state[name])),
+  ]);
   const idToPath = new Map([...previous.keys()].map((p) => [photoIdFromPath(p), p]));
   for (const share of state.shares) {
     const anchor = share.anchorPhotoId && idToPath.get(share.anchorPhotoId);
@@ -114,32 +126,19 @@ export async function planReconcile(input: {
     return r?.kind === 'moved' ? r.to : f;
   };
 
-  const editConflicts: { from: string; to: string }[] = [];
-  const edits: Record<string, unknown> = {};
-  const movedEdits: [string, string[], unknown][] = [];
-  for (const [p, edit] of Object.entries(state.edits)) {
-    const r = photos.get(p);
-    if (r?.kind === 'moved') movedEdits.push([p, r.to, edit]);
-    else edits[p] = edit;
-  }
-  for (const [from, targets, edit] of movedEdits) {
-    let placed = false;
-    for (const to of targets) {
-      if (to in edits) {
-        editConflicts.push({ from, to });
-      } else {
-        edits[to] = edit;
-        placed = true;
-      }
-    }
-    // Every new location already has its own edit: keep this one where it was.
-    if (!placed) edits[from] = edit;
-  }
+  const conflicts: ReconcilePlan['conflicts'] = [];
+  const records = Object.fromEntries(
+    PATH_RECORDS.map((name) => [name, moveRecord(state[name], photos, (from, to) => conflicts.push({ file: name, from, to }))]),
+  ) as Record<PathRecord, Record<string, unknown>>;
+  const sets = Object.fromEntries(PATH_SETS.map((name) => [name, new Set([...state[name]].flatMap(movedTo))])) as Record<
+    PathSet,
+    Set<string>
+  >;
+  sets.featured = moveFeatured(state.featured, photos, (from, to) => conflicts.push({ file: 'featured', from, to }));
 
   const next: CurationState = {
-    starred: new Set([...state.starred].flatMap(movedTo)),
-    private: new Set([...state.private].flatMap(movedTo)),
-    edits: sortKeys(edits),
+    ...sets,
+    ...records,
     onDisplay: unique(state.onDisplay.map(folderTo)),
     defaultView: unique(state.defaultView.map(folderTo)),
     shares: state.shares.map((share) => {
@@ -154,7 +153,76 @@ export async function planReconcile(input: {
     }),
   };
 
-  return { photos, folders, editConflicts, next };
+  return { photos, folders, conflicts, next };
+}
+
+/**
+ * Re-keys a per-photo record. A moved entry never overwrites one already
+ * at its new path; when every new location has one, it stays where it was.
+ */
+function moveRecord(
+  record: Readonly<Record<string, unknown>>,
+  photos: Map<string, PhotoResolution>,
+  onConflict: (from: string, to: string) => void,
+): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  const moved: [string, string[], unknown][] = [];
+  for (const [p, value] of Object.entries(record)) {
+    const r = photos.get(p);
+    if (r?.kind === 'moved') moved.push([p, r.to, value]);
+    else out[p] = value;
+  }
+  for (const [from, targets, value] of moved) {
+    let placed = false;
+    for (const to of targets) {
+      if (to in out) {
+        onConflict(from, to);
+      } else {
+        out[to] = value;
+        placed = true;
+      }
+    }
+    if (!placed) out[from] = value;
+  }
+  return sortKeys(out);
+}
+
+/**
+ * Re-keys featured photos, keeping at most one per folder: a moved photo
+ * whose new folder already has a featured photo stays where it was.
+ */
+function moveFeatured(
+  featured: ReadonlySet<string>,
+  photos: Map<string, PhotoResolution>,
+  onConflict: (from: string, to: string) => void,
+): Set<string> {
+  const byFolder = new Map<string, string>();
+  const out = new Set<string>();
+  const moved: [string, string[]][] = [];
+  for (const p of [...featured].sort()) {
+    const r = photos.get(p);
+    if (r?.kind === 'moved') moved.push([p, r.to]);
+    else {
+      out.add(p);
+      byFolder.set(posixDirname(p), p);
+    }
+  }
+  for (const [from, targets] of moved) {
+    let placed = false;
+    for (const to of targets) {
+      const holder = byFolder.get(posixDirname(to));
+      if (holder !== undefined) {
+        onConflict(from, holder);
+      } else {
+        out.add(to);
+        byFolder.set(posixDirname(to), to);
+        placed = true;
+      }
+    }
+    if (!placed) out.add(from);
+  }
+  return out;
+
 }
 
 async function resolvePhoto(
