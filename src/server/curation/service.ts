@@ -28,6 +28,7 @@ import {
   type PhotoFlag,
   type StoredReviewMeasures,
 } from './storage.js';
+import { ShareService } from './shares.js';
 import { CurationStore, folderOf, type ScannedFile } from './store.js';
 
 /** How often, at most, a request checks for changes another process made. */
@@ -72,6 +73,7 @@ export class CurationService {
   private paths: CurationPaths | null = null;
   private authority: CurationAuth | null = null;
   private storage: CurationStore | null = null;
+  private shares: ShareService | null = null;
   private queue: Promise<unknown> = Promise.resolve();
   private catalogCache = new Map<string, Catalog>();
   private libraryWritable = false;
@@ -83,6 +85,7 @@ export class CurationService {
     this.paths = await ensureCurationPaths(this.options.curationRoot);
     const known: ScannedFile[] = this.options.library.getActiveSnapshot()?.photos ?? [];
     this.storage = await CurationStore.open(this.paths, known, this.options.log);
+    this.shares = new ShareService(this.paths.sharesDir);
     // From here on, every scan takes its photo ids from the registry.
     this.options.library.setPhotoIdResolver((files) => this.resolvePhotoIds(files));
     this.authority = new CurationAuth(this.paths, this.options.curatorPin, () => this.catalogCache.clear());
@@ -126,11 +129,19 @@ export class CurationService {
   /**
    * Give each scanned file its permanent photo id (see
    * `CurationStore.resolveScan`). The library calls this on every scan
-   * once `initialize` has registered it.
+   * once `initialize` has registered it. Share links naming a folder that
+   * moved as a whole follow it, like the album settings do.
    */
-  resolvePhotoIds(files: readonly ScannedFile[]): Map<string, string> {
+  async resolvePhotoIds(files: readonly ScannedFile[]): Promise<Map<string, string>> {
     const resolution = this.store.resolveScan(files);
     this.catalogCache.clear();
+    const changed = await this.shares!.followFolders(resolution.folderMoves);
+    if (resolution.folderMoves.size > 0) {
+      this.options.log?.('curation followed folders moved on disk', {
+        folders: Object.fromEntries(resolution.folderMoves),
+        shareLinks: changed,
+      });
+    }
     return resolution.ids;
   }
 

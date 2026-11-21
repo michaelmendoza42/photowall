@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import {
   SHARE_ID_PATTERN,
@@ -40,6 +41,34 @@ export class ShareService {
     if (!SHARE_ID_PATTERN.test(id)) return null;
     const parsed = ShareRecordSchema.safeParse(await readJsonFile(this.fileFor(id)));
     return parsed.success ? parsed.data : null;
+  }
+
+  /**
+   * Point share links at folders that moved as a whole (old path to new).
+   * A link keeps its id, so it still opens; only the folders inside change.
+   * Returns how many links changed.
+   */
+  async followFolders(moves: ReadonlyMap<string, string>): Promise<number> {
+    if (moves.size === 0) return 0;
+    const follow = (folders: readonly string[]) => [...new Set(folders.map((f) => moves.get(f) ?? f))].sort();
+    const names = await fs.readdir(this.sharesDir).catch(() => [] as string[]);
+    let changed = 0;
+    for (const name of names) {
+      if (!name.endsWith('.json')) continue;
+      const record = await this.get(name.slice(0, -'.json'.length));
+      if (!record) continue;
+      const folders = follow(record.folders);
+      const excludeFolders = follow(record.excludeFolders);
+      if (
+        folders.join('\0') === record.folders.join('\0') &&
+        excludeFolders.join('\0') === record.excludeFolders.join('\0')
+      ) {
+        continue;
+      }
+      await writeFileAtomically(this.fileFor(record.id), JSON.stringify({ ...record, folders, excludeFolders }));
+      changed++;
+    }
+    return changed;
   }
 
   private fileFor(id: string): string {

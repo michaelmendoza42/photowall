@@ -10,6 +10,7 @@ import { CurationService } from '../service.js';
 import { ensureCurationPaths, writeAlbumSettings, writePhotoFlag, writePhotoFrames, type CurationPaths } from '../storage.js';
 import { writeEdits } from '../edits.js';
 import { CurationStore, type ScannedFile } from '../store.js';
+import { ShareService } from '../shares.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const smokeRoot = path.resolve(here, '..', '..', '..', '..', 'fixtures', 'library-smoke');
@@ -65,6 +66,9 @@ describe('photo registry', () => {
       [second!, { faces: [{ h: 0.2, score: 0.9 }], tilt: null, source: `${second!.mtimeMs}:${second!.fileSize}`, detector: 1 }],
     ]);
 
+    const shares = new ShareService(curation.getPaths().sharesDir);
+    const share = await shares.create({ folders: [WEDDING, '2023'], excludeFolders: [], anchorPhotoId: third!.id, zoom: 1 });
+
     await fs.rename(path.join(libraryRoot, WEDDING), path.join(libraryRoot, '2024/anna-and-sam'));
     const snapshot = await library.rescan();
 
@@ -79,6 +83,11 @@ describe('photo registry', () => {
     // The album's settings followed the folder.
     expect(curation.getSettings()).toMatchObject({ onDisplay: ['2024/anna-and-sam'], defaultView: ['2024/anna-and-sam'] });
     expect(curation.editFor(first!.id)).toMatchObject({ rotation: 90 });
+    // So did the share link, under the same id.
+    expect(await shares.get(share.id)).toMatchObject({
+      folders: ['2023', '2024/anna-and-sam'],
+      anchorPhotoId: third!.id,
+    });
   });
 
   it('keeps a photo id and its curation when the app hides and restores it', async () => {

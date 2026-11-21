@@ -68,7 +68,7 @@ interface ServiceState {
 /** Each scanned file's permanent id, by relative path. */
 export type PhotoIdResolver = (
   files: readonly { relativePath: string; fileSize: number; mtimeMs: number }[],
-) => Map<string, string>;
+) => Map<string, string> | Promise<Map<string, string>>;
 
 export class LibraryService {
   private readonly logger?: LibraryServiceLogger;
@@ -295,7 +295,7 @@ export class LibraryService {
           : undefined,
       });
       if (this.photoIds) {
-        const ids = this.photoIds(scan.photos);
+        const ids = await this.photoIds(scan.photos);
         scan.photos = scan.photos.map((photo) => ({ ...photo, id: ids.get(photo.relativePath) ?? photo.id }));
       }
       if (prior && sameLibraryContents(prior, scan)) {
