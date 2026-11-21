@@ -5,7 +5,7 @@ import {
   buildSingleStreamSceneModel,
   projectSingleStreamSceneModel,
 } from '../singleStreamSceneModel.js';
-import { createLargeAlbumFixture } from './fixtures/largeAlbum.js';
+import { createLargeAlbumFixture } from '../../layout/__tests__/fixtures/largeAlbum.js';
 
 function photo(id: string, width = 200, height = 100): PhotoQueryRecord {
   return {

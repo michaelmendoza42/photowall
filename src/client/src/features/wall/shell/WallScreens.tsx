@@ -1,6 +1,6 @@
-import type { LibraryStatusResponse } from '../../../../shared/api/library.js';
-import { LibraryRootEditor } from '../library/LibraryRootEditor.js';
-import { summarizeFilters, type ActiveFilters } from '../../state/filters.js';
+import type { LibraryStatusResponse } from '../../../../../shared/api/library.js';
+import { LibraryRootEditor } from '../../library/LibraryRootEditor.js';
+import { summarizeFilters, type ActiveFilters } from '../../../state/filters.js';
 
 function StateFrame({
   testId,

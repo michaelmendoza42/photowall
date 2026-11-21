@@ -23,7 +23,7 @@ import {
 import { hasWarp } from '../../../../shared/api/editWarp.js';
 import { warpMeshData, warpMeshKey } from './warpMesh.js';
 import type { ScreenRect } from './cropMath.js';
-import { destroyPixiApp } from '../wall/destroyPixiApp.js';
+import { destroyPixiApp } from '../../lib/destroyPixiApp.js';
 
 /** Share of the stage the crop fills when the editor fits it. */
 const FIT_VIEW = 0.94;

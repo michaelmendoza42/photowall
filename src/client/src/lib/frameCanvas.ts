@@ -4,207 +4,15 @@
 // up to the photo. Light falls from the top left, so the top and left
 // faces of a moulding are lit and the bottom and right ones shaded.
 
+import type { FrameMat, FrameStyle } from '../../../shared/api/curation.js';
+import { featuredPhotoRect, FEATURED_FRAME_BAND_RATIO, type Rect } from '../features/layout/featuredGeometry.js';
 import {
-  FANCY_FRAME_STYLES,
-  FRAME_STYLES,
-  STANDARD_FRAME_STYLES,
-  type FrameMat,
-  type RandomFramePool,
-  type PhotoFrame,
-  type FrameStyle,
-  type FrameChoice,
-} from '../../../../shared/api/curation.js';
-import { featuredPhotoRect, FEATURED_FRAME_BAND_RATIO, type Rect } from './featuredGeometry.js';
-import { galleryFrameGeometry } from './wallSpacing.js';
-
-export const FRAME_LABELS: Record<FrameChoice, string> = {
-  random: 'Random',
-  'gallery-black': 'Gallery black',
-  'white-gallery': 'White gallery',
-  'natural-oak': 'Natural oak',
-  walnut: 'Walnut',
-  'shadow-box': 'Shadow box',
-  'brushed-silver': 'Brushed silver',
-  gilded: 'Gilded',
-  baroque: 'Baroque gold',
-  'random-fancy': 'Random fancy',
-  'museum-gilt': 'Museum gilt',
-  'silver-leaf': 'Silver leaf',
-  'carved-mahogany': 'Carved mahogany',
-  florentine: 'Florentine',
-};
-
-const RANDOM_POOLS: Record<RandomFramePool, readonly FrameStyle[]> = {
-  standard: STANDARD_FRAME_STYLES,
-  fancy: FANCY_FRAME_STYLES,
-  both: FRAME_STYLES,
-};
-
-/** Changes on every page load, so `random` frames change on every load too. */
-const LOAD_SEED = Math.floor(Math.random() * 0x7fffffff);
-
-/**
- * The frame a photo shows in: a random choice picks one per page load,
- * `random` from `pool` (the curator's setting) and `random-fancy` from the
- * fancy frames.
- */
-export function resolveFeaturedFrame(
-  choice: FrameChoice | undefined,
-  photoId: string,
-  pool: RandomFramePool = 'standard',
-): FrameStyle {
-  if (choice && choice !== 'random' && choice !== 'random-fancy') return choice;
-  const styles = RANDOM_POOLS[choice === 'random-fancy' ? 'fancy' : pool];
-  return styles[hash(`${LOAD_SEED}:${photoId}`) % styles.length]!;
-}
-
-/** The frame and mat a photo shows in: its curator's pick, or a random frame. */
-export function resolvePhotoFrame(
-  photo: { id: string; frame?: PhotoFrame },
-  pool: RandomFramePool = 'standard',
-): {
-  style: FrameStyle;
-  mat: FrameMat;
-} {
-  return { style: resolveFeaturedFrame(photo.frame?.frame, photo.id, pool), mat: photo.frame?.mat ?? 'frame' };
-}
-
-/** Whether a frame (or a random choice) is one of the fancy frames. */
-export function isFancyFrame(choice: FrameChoice): boolean {
-  return choice === 'random-fancy' || (FANCY_FRAME_STYLES as readonly string[]).includes(choice);
-}
-
-type Side = 'top' | 'right' | 'bottom' | 'left';
-
-interface FrameLook {
-  /** Share of the frame band the moulding takes; the mat or liner takes the rest. */
-  moulding: number;
-  /** Colors across the moulding from its outer edge to its inner edge. */
-  profile: string[];
-  /** How strongly the light changes each face. */
-  shading: number;
-  grain?: { color: string; light: string; density: number };
-  brushed?: boolean;
-  /** Beads along the moulding's inner edge. */
-  beads?: { color: string; light: string };
-  /** Carved leaf ornament along the moulding and rosettes at the corners. */
-  carving?: { dark: string; light: string };
-  /** The corner rosettes' metal, light to dark; gold when left out. */
-  rosette?: [string, string, string];
-  /** A second row of beads along the moulding's outer edge. */
-  outerBeads?: boolean;
-  /** A lacquered panel along the middle of the moulding, framed by gilt. */
-  panel?: string;
-  /** A second, inner mat showing a thin reveal around the photo. */
-  innerMat?: string;
-  /** A thin gilt slip (fillet) right around the photo. */
-  fillet?: { color: string; light: string };
-  mat: { color: string; texture: 'paper' | 'linen' | 'velvet' | 'none'; bevel?: string };
-  /** A deep box: the photo floats above a dark backing, casting a shadow. */
-  floating?: boolean;
-}
-
-const STYLES: Record<FrameStyle, FrameLook> = {
-  'gallery-black': {
-    moulding: 0.34,
-    profile: ['#2b2b2b', '#151515', '#111111', '#1c1c1c', '#3a3a3a'],
-    shading: 0.22,
-    mat: { color: '#f4f1ea', texture: 'paper', bevel: '#fffdf8' },
-  },
-  'white-gallery': {
-    moulding: 0.32,
-    profile: ['#d9d8d4', '#f6f5f2', '#fbfaf8', '#ecebe7', '#cfcdc8'],
-    shading: 0.12,
-    mat: { color: '#efede7', texture: 'paper', bevel: '#ffffff' },
-  },
-  'natural-oak': {
-    moulding: 0.5,
-    profile: ['#a98058', '#c9a274', '#d4b083', '#c49b6c', '#9c7449'],
-    shading: 0.2,
-    grain: { color: 'rgba(110, 74, 40, 0.28)', light: 'rgba(255, 236, 205, 0.18)', density: 1 },
-    mat: { color: '#f2ede2', texture: 'paper', bevel: '#fbf8f1' },
-  },
-  walnut: {
-    moulding: 0.62,
-    profile: ['#3b2416', '#5e3c25', '#6b4630', '#553521', '#2f1c11'],
-    shading: 0.24,
-    grain: { color: 'rgba(25, 13, 6, 0.4)', light: 'rgba(196, 140, 92, 0.16)', density: 1.3 },
-    mat: { color: '#ebe3d2', texture: 'paper', bevel: '#f7f1e4' },
-  },
-  'shadow-box': {
-    moulding: 0.3,
-    profile: ['#202020', '#0d0d0d', '#0a0a0a', '#151515', '#262626'],
-    shading: 0.2,
-    mat: { color: '#2a2a2a', texture: 'none' },
-    floating: true,
-  },
-  'brushed-silver': {
-    moulding: 0.42,
-    profile: ['#7d8287', '#c9cdd1', '#eef0f2', '#b4b8bc', '#80858a'],
-    shading: 0.18,
-    brushed: true,
-    mat: { color: '#e6e6e3', texture: 'paper', bevel: '#f7f7f5' },
-  },
-  gilded: {
-    moulding: 0.66,
-    profile: ['#5c3d0c', '#a87b25', '#e9c96a', '#f7e3a0', '#c19434', '#7c5814', '#d6b25a', '#8c6418'],
-    shading: 0.22,
-    beads: { color: '#b98a2b', light: '#fbe7a6' },
-    mat: { color: '#d8ccb1', texture: 'linen' },
-  },
-  baroque: {
-    moulding: 0.8,
-    profile: ['#4a300a', '#8f6519', '#d8b257', '#f3d98d', '#b58a2c', '#6e4c10', '#c9a043', '#f0d27e', '#7a5513'],
-    shading: 0.26,
-    beads: { color: '#a97b22', light: '#f6dc8f' },
-    carving: { dark: 'rgba(60, 36, 4, 0.75)', light: 'rgba(255, 240, 180, 0.8)' },
-    mat: { color: '#4b1717', texture: 'velvet' },
-  },
-  'museum-gilt': {
-    moulding: 0.62,
-    profile: ['#3f2906', '#9a6e1c', '#e2bd5c', '#fbe9a8', '#c99a36', '#6b4a0f', '#e8c76e', '#fff0bb', '#a67a24', '#5a3c09'],
-    shading: 0.24,
-    beads: { color: '#b48526', light: '#fff0b8' },
-    outerBeads: true,
-    carving: { dark: 'rgba(66, 40, 4, 0.7)', light: 'rgba(255, 244, 196, 0.85)' },
-    mat: { color: '#efe7d4', texture: 'linen' },
-    innerMat: '#2c2418',
-    fillet: { color: '#b88a2c', light: '#fbe7a6' },
-  },
-  'silver-leaf': {
-    moulding: 0.58,
-    profile: ['#4c5156', '#9aa0a6', '#dfe3e7', '#f8fafb', '#b9bec3', '#6c7277', '#d4d8dc', '#878d92'],
-    shading: 0.22,
-    beads: { color: '#9ca2a8', light: '#ffffff' },
-    carving: { dark: 'rgba(40, 46, 52, 0.6)', light: 'rgba(255, 255, 255, 0.85)' },
-    rosette: ['#ffffff', '#b8bec4', '#555b61'],
-    mat: { color: '#e9e8e4', texture: 'linen' },
-    innerMat: '#7d8288',
-    fillet: { color: '#a9afb5', light: '#ffffff' },
-  },
-  'carved-mahogany': {
-    moulding: 0.6,
-    profile: ['#1c0a05', '#3a170c', '#4e2112', '#421c0e', '#260e07', '#45200f', '#1c0a05'],
-    shading: 0.24,
-    grain: { color: 'rgba(10, 3, 1, 0.45)', light: 'rgba(160, 84, 50, 0.1)', density: 1.1 },
-    carving: { dark: 'rgba(8, 2, 0, 0.7)', light: 'rgba(150, 82, 48, 0.32)' },
-    beads: { color: '#a97b22', light: '#f6dc8f' },
-    mat: { color: '#efe6d2', texture: 'paper', bevel: '#fbf6ea' },
-    innerMat: '#1d1d1d',
-    fillet: { color: '#b48526', light: '#fbe7a6' },
-  },
-  florentine: {
-    moulding: 0.6,
-    profile: ['#4a300a', '#a67a24', '#f0d27e', '#c99a36', '#6e4c10', '#e5c46b', '#8c6418'],
-    shading: 0.24,
-    panel: '#141210',
-    beads: { color: '#b48526', light: '#fbe7a6' },
-    outerBeads: true,
-    mat: { color: '#e4d8bf', texture: 'linen' },
-    innerMat: '#5a1a1a',
-    fillet: { color: '#c19434', light: '#fbe7a6' },
-  },
-};
+  FRAME_LOOKS,
+  MAT_LOOKS,
+  frameHash,
+  type FrameLook,
+  type Side,
+} from '../features/layout/frameLooks.js';
 
 /** Longest edge, in canvas px, a frame is drawn at; larger tiles scale it up. */
 const MAX_CANVAS_EDGE = 2400;
@@ -236,40 +44,10 @@ export function featuredFrameCanvas(
   canvas.width = pixelWidth;
   canvas.height = pixelHeight;
   const context = canvas.getContext('2d');
-  if (context) drawFrame(context, STYLES[frame], pixelWidth, pixelHeight, photo, hash(frame));
+  if (context) drawFrame(context, FRAME_LOOKS[frame], pixelWidth, pixelHeight, photo, frameHash(frame));
   if (canvasCache.size >= CACHE_LIMIT) canvasCache.delete(canvasCache.keys().next().value!);
   canvasCache.set(key, canvas);
   return canvas;
-}
-
-export const MAT_LABELS: Record<FrameMat, string> = {
-  frame: 'Frame’s own',
-  none: 'No mat',
-  white: 'White',
-  cream: 'Cream',
-  grey: 'Grey',
-  black: 'Black',
-  linen: 'Linen',
-  velvet: 'Velvet',
-};
-const MAT_OVERRIDES: Record<Exclude<FrameMat, 'frame'>, FrameLook['mat']> = {
-  none: { color: '#111111', texture: 'none' },
-  white: { color: '#f5f2eb', texture: 'paper', bevel: '#fffdf8' },
-  cream: { color: '#ece3cf', texture: 'paper', bevel: '#f8f2e4' },
-  grey: { color: '#bebbb5', texture: 'paper', bevel: '#dcd9d3' },
-  black: { color: '#1e1e1e', texture: 'paper', bevel: '#f2f2f2' },
-  linen: { color: '#d8ccb1', texture: 'linen' },
-  velvet: { color: '#4b1717', texture: 'velvet' },
-};
-
-/** Moulding width of each frame as a share of the photo's shorter side, in a gallery wall. */
-export function galleryMouldingRatio(frame: FrameStyle): number {
-  return 0.09 * (0.5 + STYLES[frame].moulding);
-}
-
-/** Whether a frame with `mat` leaves a mat between moulding and photo. */
-export function galleryHasMat(mat: FrameMat): boolean {
-  return mat !== 'none';
 }
 
 /**
@@ -300,44 +78,13 @@ export function galleryFrameCanvas(
   canvas.height = pixelHeight;
   const context = canvas.getContext('2d');
   if (context) {
-    const style = mat === 'frame' ? STYLES[frame] : { ...STYLES[frame], mat: MAT_OVERRIDES[mat], floating: undefined };
+    const style = mat === 'frame' ? FRAME_LOOKS[frame] : { ...FRAME_LOOKS[frame], mat: MAT_LOOKS[mat], floating: undefined };
     const scaled = (r: Rect): Rect => ({ x: r.x * factor, y: r.y * factor, width: r.width * factor, height: r.height * factor });
-    drawFrameAround(context, style, pixelWidth, pixelHeight, mouldingWidth * factor, scaled(photo), hash(`${frame}:${mat}`));
+    drawFrameAround(context, style, pixelWidth, pixelHeight, mouldingWidth * factor, scaled(photo), frameHash(`${frame}:${mat}`));
   }
   if (canvasCache.size >= CACHE_LIMIT * 8) canvasCache.delete(canvasCache.keys().next().value!);
   canvasCache.set(key, canvas);
   return canvas;
-}
-
-/**
- * Where the photo sits in a framed tile and how wide the moulding is, for
- * a featured photo's hero frame or a framed wall's frame.
- */
-export function tileFrameGeometry(
-  tile: Rect,
-  photo: { width: number; height: number },
-  frame: { style: FrameStyle; mat: FrameMat; kind: 'hero' | 'gallery' },
-): { photo: Rect; moulding: number } {
-  if (frame.kind === 'gallery') {
-    return galleryFrameGeometry(tile, photo, galleryMouldingRatio(frame.style), frame.mat);
-  }
-  const band = FEATURED_FRAME_BAND_RATIO * Math.min(tile.width, tile.height);
-  const moulding = band * STYLES[frame.style].moulding;
-  if (frame.mat !== 'none') return { photo: featuredPhotoRect(tile, photo), moulding };
-  // No mat: the photo fills the frame's opening.
-  const opening = {
-    x: tile.x + moulding,
-    y: tile.y + moulding,
-    width: tile.width - 2 * moulding,
-    height: tile.height - 2 * moulding,
-  };
-  const aspect = photo.width > 0 && photo.height > 0 ? photo.width / photo.height : 1;
-  const width = Math.min(opening.width, opening.height * aspect);
-  const height = width / aspect;
-  return {
-    photo: { x: tile.x + (tile.width - width) / 2, y: tile.y + (tile.height - height) / 2, width, height },
-    moulding,
-  };
 }
 
 /** Moulding width, in px, of the slice canvases below. */
@@ -366,8 +113,8 @@ export function gallerySliceCanvas(
     const context = canvas.getContext('2d');
     if (context) {
       const look: FrameLook = {
-        ...STYLES[style],
-        ...(mat === 'frame' ? {} : { mat: MAT_OVERRIDES[mat] }),
+        ...FRAME_LOOKS[style],
+        ...(mat === 'frame' ? {} : { mat: MAT_LOOKS[mat] }),
         floating: undefined,
       };
       // The photo covers the whole opening here; the wall draws it on top.
@@ -377,7 +124,7 @@ export function gallerySliceCanvas(
         width: SLICE_SIZE_PX - 2 * SLICE_MOULDING_PX,
         height: SLICE_SIZE_PX - 2 * SLICE_MOULDING_PX,
       };
-      drawFrameAround(context, look, SLICE_SIZE_PX, SLICE_SIZE_PX, SLICE_MOULDING_PX, opening, hash(key));
+      drawFrameAround(context, look, SLICE_SIZE_PX, SLICE_SIZE_PX, SLICE_MOULDING_PX, opening, frameHash(key));
       // The middle stretches under the photo: plain mat, so no texture
       // smears into stripes.
       const border = SLICE_MOULDING_PX + SLICE_SHADOW_PX;
@@ -387,34 +134,6 @@ export function gallerySliceCanvas(
     sliceCache.set(key, canvas);
   }
   return { canvas, border: SLICE_MOULDING_PX + SLICE_SHADOW_PX, moulding: SLICE_MOULDING_PX };
-}
-
-/**
- * How far each frame stands off the wall, relative to a plain frame: deep
- * mouldings and shadow boxes cast longer shadows than thin modern frames.
- */
-const FRAME_DEPTH: Record<FrameStyle, number> = {
-  'gallery-black': 0.9,
-  'white-gallery': 0.9,
-  'natural-oak': 1,
-  walnut: 1.15,
-  'shadow-box': 1.6,
-  'brushed-silver': 0.85,
-  gilded: 1.4,
-  baroque: 1.75,
-  'museum-gilt': 1.9,
-  'silver-leaf': 1.75,
-  'carved-mahogany': 1.8,
-  florentine: 1.8,
-};
-
-export function frameDepth(style: FrameStyle): number {
-  return FRAME_DEPTH[style];
-}
-
-/** The moulding's outer edge color, which its sides (seen when it tilts) take. */
-export function frameSideColor(style: FrameStyle): string {
-  return STYLES[style].profile[0]!;
 }
 
 let shadowCanvas: HTMLCanvasElement | null = null;
@@ -911,15 +630,6 @@ function drawCorners(context: CanvasRenderingContext2D, style: FrameLook, tile: 
     context.arc(cx - radius * 0.06, cy - radius * 0.06, radius * 0.1, 0, Math.PI * 2);
     context.fill();
   }
-}
-
-function hash(text: string): number {
-  let value = 2166136261;
-  for (let index = 0; index < text.length; index += 1) {
-    value ^= text.charCodeAt(index);
-    value = Math.imul(value, 16777619);
-  }
-  return value >>> 0;
 }
 
 function mulberry32(seed: number): () => number {

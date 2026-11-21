@@ -6,7 +6,7 @@ import {
   cameraCenteredOnTile,
   stepFocusOrder,
 } from '../focusNavigation.js';
-import { buildPackedRows, packJustifiedRows, type PackedTile } from '../packer.js';
+import { buildPackedRows, packJustifiedRows, type PackedTile } from '../../layout/packer.js';
 
 function photo(id: string, width: number, height: number): PhotoQueryRecord {
   return {

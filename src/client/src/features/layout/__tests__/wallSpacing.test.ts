@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { PhotoQueryRecord } from '../../../../../shared/api/photos.js';
-import { buildWallLayout, MONTAGE_MAX_AREA_SHARE } from '../useRadialWallLayout.js';
+import { buildWallLayout, MONTAGE_MAX_AREA_SHARE } from '../wallLayout.js';
 import { computeWorldWidth } from '../worldWidth.js';
 import { galleryFrameGeometry } from '../wallSpacing.js';
 import { galleryMouldingRatio } from '../featuredFrames.js';

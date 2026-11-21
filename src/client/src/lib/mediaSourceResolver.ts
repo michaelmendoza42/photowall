@@ -2,8 +2,8 @@ import {
   mediaResourcePath,
   mediaVersion,
   type MediaVariant,
-} from '../../../../shared/api/media.js';
-import type { PhotoQueryRecord } from '../../../../shared/api/photos.js';
+} from '../../../shared/api/media.js';
+import type { PhotoQueryRecord } from '../../../shared/api/photos.js';
 
 export type WallMediaSourcePhoto = Pick<PhotoQueryRecord, 'id' | 'width' | 'height'> &
   Partial<Pick<PhotoQueryRecord, 'mtimeMs' | 'editVersion'>>;

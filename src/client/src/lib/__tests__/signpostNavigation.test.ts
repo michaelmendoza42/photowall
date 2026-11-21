@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { CameraState } from '../../../state/camera.js';
+import type { CameraState } from '../../state/camera.js';
 import { computeWrapAwareCameraTarget, easeOutCubic } from '../signpostNavigation.js';
 
 const CAMERA: CameraState = {

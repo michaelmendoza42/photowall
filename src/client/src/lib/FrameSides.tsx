@@ -1,5 +1,5 @@
-import { frameDepth, frameSideColor } from "./featuredFrames.js";
-import type { FrameStyle } from "../../../../shared/api/curation.js";
+import { frameDepth, frameSideColor } from "../features/layout/featuredFrames.js";
+import type { FrameStyle } from "../../../shared/api/curation.js";
 
 /**
  * A frame's four sides, standing back from its face toward the wall, so a

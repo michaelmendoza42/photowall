@@ -49,7 +49,8 @@ import {
   ringRepeats,
   type HallShape,
 } from './hallShape.js';
-import { frameDepth, gallerySliceCanvas, resolvePhotoFrame } from '../wall/featuredFrames.js';
+import { frameDepth, resolvePhotoFrame } from '../layout/featuredFrames.js';
+import { gallerySliceCanvas } from '../../lib/frameCanvas.js';
 
 /**
  * Direction toward the sun: high, from the left wall's side and behind.

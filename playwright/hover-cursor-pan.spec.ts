@@ -1,5 +1,5 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
-import { HOVER_POP_SCALE } from '../src/client/src/features/wall/hoverPreview.js';
+import { HOVER_POP_SCALE } from '../src/client/src/features/layout/hoverPreview.js';
 
 type Fit = 'partial' | 'visible' | 'large';
 

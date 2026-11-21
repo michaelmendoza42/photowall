@@ -5,7 +5,7 @@
 // while the camera loops across wrap seams. This module keeps the pure
 // geometry helpers isolated from React.
 
-import type { PackedRow } from './packer.js';
+import type { PackedRow } from '../layout/packer.js';
 import type { LayoutOverscan } from '../../state/layout.js';
 
 export interface VisibleRange {

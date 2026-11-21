@@ -1,23 +1,16 @@
 import { useLayoutEffect, useRef, useState } from "react";
 import type { PhotoQueryRecord } from "../../../../shared/api/photos.js";
-import type { PreviewRect } from "./hoverPreview.js";
+import type { PreviewRect } from "../layout/hoverPreview.js";
 import {
 	resolveWallMediaSource,
 	type WallMediaSourceResolver,
-} from "./mediaSourceResolver.js";
+} from "../../lib/mediaSourceResolver.js";
 import { variantForDrawnSize, wallPixelRatio } from "./pixiScene.js";
-import { galleryFrameDataUrl, tileFrameGeometry } from "./featuredFrames.js";
+import { galleryFrameDataUrl } from "../../lib/frameCanvas.js";
+import { tileFrameGeometry } from "../layout/featuredFrames.js";
 import type { TileFrame } from "./useRadialWallLayout.js";
-import {
-	CORNER_GRIP,
-	LIFT_PERSPECTIVE_WIDTHS,
-	depthForScale,
-	leanPose,
-	liftPose,
-	simulateLift,
-	type LiftGrip,
-} from "./frameLift.js";
-import { FrameSides } from "./FrameSides.js";
+import { CORNER_GRIP, LIFT_PERSPECTIVE_WIDTHS, depthForScale, leanPose, liftPose, simulateLift, type LiftGrip } from "../layout/frameLift.js";
+import { FrameSides } from "../../lib/FrameSides.js";
 
 export interface WallHoverPopState extends PreviewRect {
 	photo: PhotoQueryRecord;

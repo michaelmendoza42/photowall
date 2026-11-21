@@ -253,7 +253,7 @@ A low-attention bridging tile that helps neighboring shapes meet cleanly without
 ### Seam-break rescue
 A targeted corrective move that interrupts an overly long seam line before the wall starts reading as striped or mechanically repetitive. The packer does this by sizing a photo so two neighbouring columns line up, then moving the boundary between them, so the seam ends in a T-junction.
 
-- **Lives in:** `src/client/src/features/wall/packer.ts`
+- **Lives in:** `src/client/src/features/layout/packer.ts`
 - **Why it exists:** names a specific intervention for one of the main structured-mosaic failure modes
 - **Used by:** packer heuristics, layout review, and synthetic studies
 - **Change risk:** medium — misuse can either over-fragment the wall or leave obvious seam problems untreated
@@ -321,7 +321,7 @@ The one photo per album (folder) the curator makes its centerpiece; the wall dra
 
 - **Lives in:** `docs/product/photo-wall-experience.md`
 - **Why it exists:** lets the curator lead each album with its best photo instead of a uniform mosaic
-- **Used by:** curation storage (`curation.db`), the radial wall layout, frame drawing (`featuredFrames.ts`), and texture tier selection
+- **Used by:** curation storage (`curation.db`), the radial wall layout, frame drawing (`lib/frameCanvas.ts`, geometry in `layout/featuredFrames.ts`), and texture tier selection
 - **Change risk:** medium — changes wall layout around album centers and curator controls
 - **Surfaced to users:** yes — the large photo on the wall, and "Make featured" for the curator
 - **Notes:** at most one per folder (featuring another asks before replacing it); never cropped; framed in a chosen frame or Random (new each page load); always screen-sharp, even on the zoomed-out overview; none for Favorites; a private one is not shown to guests
@@ -341,7 +341,7 @@ The picture frame style and the mat inside it that a photo hangs in, on a framed
 
 - **Lives in:** `docs/product/photo-wall-experience.md`
 - **Why it exists:** gives each photo a realistic frame and lets the curator choose it
-- **Used by:** curation storage (`curation.db`), frame drawing (`featuredFrames.ts`), the curator's Frame picker
+- **Used by:** curation storage (`curation.db`), frame drawing (`lib/frameCanvas.ts`, geometry in `layout/featuredFrames.ts`), the curator's Frame picker
 - **Change risk:** low to medium — rendering only; every frame and mat takes the same space, so the layout never depends on them
 - **Surfaced to users:** yes — on framed walls, in the photo view when frames are on, and in the curator's Frame picker
 - **Notes:** unpicked photos get a random frame each page load (in each browser) with that frame's own mat

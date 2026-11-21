@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { PhotoQueryRecord } from '../../../../../shared/api/photos.js';
-import { packJustifiedRows, type PackedRow } from '../packer.js';
+import { packJustifiedRows, type PackedRow } from '../../layout/packer.js';
 import {
   computeVisibleRowRange,
   computeWrappedAxisCopies,

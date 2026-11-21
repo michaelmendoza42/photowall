@@ -5,7 +5,7 @@ import {
   findDominantVisibleAlbumKey,
   selectVisibleSignposts,
 } from '../signposts.js';
-import type { GroupedWallFoundation } from '../groupedWall.js';
+import type { GroupedWallFoundation } from '../../layout/groupedWall.js';
 
 const CAMERA: CameraState = {
   x: 0,

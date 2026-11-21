@@ -25,16 +25,12 @@
 
 import type { FrameMat, FrameStyle } from '../../../../shared/api/curation.js';
 import type { PhotoQueryRecord } from '../../../../shared/api/photos.js';
-import { tileFrameGeometry } from '../wall/featuredFrames.js';
-import type { Rect } from '../wall/featuredGeometry.js';
-import { groupPhotosByDirectory, type RadialWallGroup } from '../wall/radialWall.js';
-import { buildSpiralWallWithin } from '../wall/spiralWall.js';
-import {
-  largeFramedPhotos,
-  montageTileCap,
-  withFeatured,
-} from '../wall/useRadialWallLayout.js';
-import { framedCellAspect, WALL_GAP_RATIO } from '../wall/wallSpacing.js';
+import { tileFrameGeometry } from '../layout/featuredFrames.js';
+import type { Rect } from '../layout/featuredGeometry.js';
+import { groupPhotosByDirectory, type RadialWallGroup } from '../layout/radialWall.js';
+import { buildSpiralWallWithin } from '../layout/spiralWall.js';
+import { largeFramedPhotos, montageTileCap, withFeatured } from '../layout/wallLayout.js';
+import { framedCellAspect, WALL_GAP_RATIO } from '../layout/wallSpacing.js';
 
 export const HALL_WIDTH = 6;
 /** Where the vault springs from the walls. */

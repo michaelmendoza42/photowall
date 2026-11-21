@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { PhotoQueryRecord } from '../../../../../shared/api/photos.js';
-import { buildWallLayout } from '../useRadialWallLayout.js';
+import { buildWallLayout } from '../wallLayout.js';
 import type { PackedTile } from '../packer.js';
 import { measureWall } from '../wallMetrics.js';
 
