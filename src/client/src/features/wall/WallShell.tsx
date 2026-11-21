@@ -34,7 +34,6 @@ import {
 import { createShare, fetchReviewQueue, fetchShare } from '../../api/curation.js';
 import { queryKeys } from '../../hooks/queryKeys.js';
 import {
-  SHARE_URL_PARAM,
   isInHiddenFolder,
   DEFAULT_WALL_DISPLAY,
   type FrameChoice,
@@ -44,6 +43,12 @@ import {
   type WallSpacing,
 } from '../../../../shared/api/curation.js';
 import { ApiError } from '../../api/http.js';
+import {
+  clearShareParam,
+  leavePinRoute,
+  shareLinkUrl,
+  type PinEntry,
+} from '../../app/routes.js';
 import {
   effectiveWallDisplay,
   readWallDisplayPreference,
@@ -122,7 +127,14 @@ function parseDevPageSize(): number | undefined {
   return Number.isFinite(parsed) && parsed > 0 ? parsed : undefined;
 }
 
-export function WallShell(): JSX.Element {
+export interface WallShellProps {
+  /** The PIN form the page opened on (the unlisted curator and VIP routes). */
+  pinEntryRoute: PinEntry | null;
+  /** The share link the page opened with, if any. */
+  shareId: string | null;
+}
+
+export function WallShell({ pinEntryRoute, shareId }: WallShellProps): JSX.Element {
   const [filters, setFilters] = useState<ActiveFilters>(() => {
     if (typeof window === 'undefined') return EMPTY_FILTERS;
     // Persist the operator's active wall selection so a reload returns
@@ -132,7 +144,7 @@ export function WallShell(): JSX.Element {
   });
   // The PIN form only appears on the unlisted curator and VIP routes,
   // which open straight onto it.
-  const [pinEntry, setPinEntry] = useState(() => pinEntryRoute());
+  const [pinEntry, setPinEntry] = useState(pinEntryRoute);
   const [menuOpen, setMenuOpen] = useState(pinEntry !== null);
   const [controlsError, setControlsError] = useState<string | null>(null);
   const [libraryRootError, setLibraryRootError] = useState<string | null>(null);
@@ -251,10 +263,7 @@ export function WallShell(): JSX.Element {
   // Where this tab was before a reload; a share link in the address bar
   // takes over instead.
   const [initialSpot] = useState(() =>
-    typeof window === 'undefined' ||
-    new URL(window.location.href).searchParams.has(SHARE_URL_PARAM)
-      ? null
-      : readWallSpot(),
+    typeof window === 'undefined' || shareId !== null ? null : readWallSpot(),
   );
   const pendingSpotRef = useRef<WallSpot | null>(initialSpot);
   const queryFilters = useMemo(
@@ -637,9 +646,7 @@ export function WallShell(): JSX.Element {
   useEffect(() => {
     if (pinEntry === null || !(isCurator || isVip)) return;
     setPinEntry(null);
-    const url = new URL(window.location.href);
-    url.pathname = '/';
-    window.history.replaceState(window.history.state, '', url.toString());
+    leavePinRoute();
   }, [pinEntry, isCurator, isVip]);
 
   const handleLogin = useCallback(
@@ -753,14 +760,11 @@ export function WallShell(): JSX.Element {
       ...((appliedFilters?.starred ?? filters.starred) ? { starred: true } : {}),
     })
       .then((record) => {
-        const url = new URL(window.location.href);
-        url.search = '';
-        url.hash = '';
-        url.searchParams.set(SHARE_URL_PARAM, record.id);
-        setShareUrl(url.toString());
+        const url = shareLinkUrl(record.id);
+        setShareUrl(url);
         // The clipboard API needs a secure context; over plain LAN http
         // the link stays in the box to copy by hand.
-        void navigator.clipboard?.writeText(url.toString()).catch(() => undefined);
+        void navigator.clipboard?.writeText(url).catch(() => undefined);
       })
       .catch((err: Error) => setControlsError(`Could not make a share link: ${err.message}`))
       .finally(() => setSharePending(false));
@@ -769,12 +773,12 @@ export function WallShell(): JSX.Element {
   // Open a share link: adopt its albums, then center its photo once the
   // wall has laid out. The link is dropped from the address bar so a
   // reload keeps whatever the viewer does next.
+  const shareOpenedRef = useRef(false);
   useEffect(() => {
-    const url = new URL(window.location.href);
-    const id = url.searchParams.get(SHARE_URL_PARAM);
-    if (!id) return;
-    url.searchParams.delete(SHARE_URL_PARAM);
-    window.history.replaceState(window.history.state, '', url.toString());
+    const id = shareId;
+    if (!id || shareOpenedRef.current) return;
+    shareOpenedRef.current = true;
+    clearShareParam();
     fetchShare(id)
       .then((record) => {
         if (record.anchorPhotoId) {
@@ -788,6 +792,7 @@ export function WallShell(): JSX.Element {
         });
       })
       .catch(() => setToast({ message: 'That share link no longer exists.', tone: 'error' }));
+    // Only the share the page opened with.
   }, []);
 
   const wallReady = screen.kind === 'ready' && Boolean(firstPage) && !photosQuery.hasNextPage;
@@ -1543,17 +1548,6 @@ function readGuestPreview(): boolean {
   } catch {
     return false;
   }
-}
-
-/** Unlisted path that shows the curator PIN form: `/curate`. */
-export const CURATOR_ROUTE = '/curate';
-/** Unlisted path where a guest enters the VIP PIN: `/vip`. */
-export const VIP_ROUTE = '/vip';
-
-function pinEntryRoute(): 'curator' | 'vip' | null {
-  if (typeof window === 'undefined') return null;
-  const path = window.location.pathname.replace(/\/+$/, '');
-  return path === CURATOR_ROUTE ? 'curator' : path === VIP_ROUTE ? 'vip' : null;
 }
 
 /**
