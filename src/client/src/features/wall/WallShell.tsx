@@ -35,6 +35,7 @@ import type { PinEntry } from '../../app/routes.js';
 import { useCuratorSession } from './shell/useCuratorSession.js';
 import { useCuratorControls } from './shell/useCuratorControls.js';
 import { useWallDisplay } from './shell/useWallDisplay.js';
+import { useSpacingVeil } from './shell/useSpacingVeil.js';
 import { useWallSpotPersistence } from './shell/useWallSpotPersistence.js';
 import { useShareLink } from './shell/useShareLink.js';
 import { resolvePhotoFrame } from './featuredFrames.js';
@@ -594,40 +595,7 @@ export function WallShell({ pinEntryRoute, shareId }: WallShellProps): JSX.Eleme
     setToast,
   });
 
-  // A new spacing re-lays out the whole wall: fade to black, switch
-  // underneath, fade back, so the photos jumping about never shows. Before
-  // the wall is up there's nothing to hide.
-  const [shownSpacing, setShownSpacing] = useState<WallSpacing>(display.spacing);
-  const veilRef = useRef<HTMLDivElement | null>(null);
-  useEffect(() => {
-    if (display.spacing === shownSpacing) return undefined;
-    const veil = veilRef.current;
-    const reducedMotion =
-      typeof window.matchMedia === 'function' &&
-      window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-    if (!wallReady || !veil || reducedMotion) {
-      setShownSpacing(display.spacing);
-      return undefined;
-    }
-    let cancelled = false;
-    veil.style.transition = `opacity ${SPACING_FADE_OUT_MS}ms ease-in`;
-    veil.style.opacity = '1';
-    const timer = window.setTimeout(() => {
-      if (cancelled) return;
-      setShownSpacing(display.spacing);
-      // Let the new wall paint before fading back in.
-      requestAnimationFrame(() =>
-        requestAnimationFrame(() => {
-          veil.style.transition = `opacity ${SPACING_FADE_IN_MS}ms ease-out`;
-          veil.style.opacity = '0';
-        }),
-      );
-    }, SPACING_FADE_OUT_MS);
-    return () => {
-      cancelled = true;
-      window.clearTimeout(timer);
-    };
-  }, [display.spacing, shownSpacing, wallReady]);
+  const { shownSpacing, veilRef } = useSpacingVeil(display.spacing, wallReady);
   useWallSpotPersistence({
     shareId,
     wallReady,
@@ -1279,8 +1247,6 @@ function featuredConflictPhoto(err: unknown): PhotoQueryRecord | null {
 
 /** What an unpicked photo hangs in: a random frame with that frame's own mat. */
 const UNPICKED_FRAME: PhotoFrame = { frame: 'random', mat: 'frame' };
-const SPACING_FADE_OUT_MS = 150;
-const SPACING_FADE_IN_MS = 200;
 
 /**
  * The shell's screen-state derivation only needs a snapshot of the
