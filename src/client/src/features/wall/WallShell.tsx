@@ -37,7 +37,7 @@ import {
   NothingOnDisplayState,
   ScanningState,
   SnapshotChangedState,
-} from './WallScreens.js';
+} from './shell/WallScreens.js';
 import { PhotoWallSurface } from './PhotoWallSurface.js';
 import { isShownFromBestOf, photoAlbumName } from '../layout/albumAreas.js';
 
