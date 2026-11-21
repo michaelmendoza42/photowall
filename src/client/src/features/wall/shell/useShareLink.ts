@@ -46,7 +46,6 @@ export function useShareLink({
   const createShare = useCreateShare();
   const openShare = useOpenShare();
   const createShareMutate = createShare.mutate;
-  const openShareMutate = openShare.mutate;
   // A share link opened on load: the photo to center once the wall is up.
   const pendingShareAnchorRef = useRef<{ photoId: string; zoom: number | null } | null>(null);
   // The last link made; it stays in the box while a new one is on its way.
@@ -95,8 +94,8 @@ export function useShareLink({
     if (!id || shareOpenedRef.current) return;
     shareOpenedRef.current = true;
     clearShareParam();
-    openShareMutate(id, {
-      onSuccess: (record) => {
+    openShare(id)
+      .then((record) => {
         if (record.anchorPhotoId) {
           pendingShareAnchorRef.current = { photoId: record.anchorPhotoId, zoom: record.zoom };
         }
@@ -106,10 +105,9 @@ export function useShareLink({
           excludeFolders: [...record.excludeFolders].sort(),
           ...(record.starred ? { starred: true } : {}),
         });
-      },
-      onError: () => setToast({ message: 'That share link no longer exists.', tone: 'error' }),
-    });
-  }, [shareId, openShareMutate, setFilters, setToast]);
+      })
+      .catch(() => setToast({ message: 'That share link no longer exists.', tone: 'error' }));
+  }, [shareId, openShare, setFilters, setToast]);
 
   useEffect(() => {
     const anchor = pendingShareAnchorRef.current;

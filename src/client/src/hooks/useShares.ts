@@ -1,3 +1,4 @@
+import { useCallback } from 'react';
 import { useMutation } from '@tanstack/react-query';
 import type { ShareCreateRequest, ShareRecord } from '../../../shared/api/curation.js';
 import { createShare, fetchShare } from '../api/curation.js';
@@ -10,11 +11,12 @@ export function useCreateShare() {
 }
 
 /**
- * Look up a share link once, as the page opens it. A one-shot action, not a
- * cached query: a refetch must never re-apply the share's albums later.
+ * Look up a share link once, as the page opens it. A plain promise, not a
+ * cached query (a refetch must never re-apply the share's albums later)
+ * and not a mutation: callbacks passed to `mutate` are dropped when the
+ * component unsubscribes first, which StrictMode's double mount does, so
+ * the share would never be applied.
  */
-export function useOpenShare() {
-  return useMutation<ShareRecord, Error, string>({
-    mutationFn: (id) => fetchShare(id),
-  });
+export function useOpenShare(): (id: string) => Promise<ShareRecord> {
+  return useCallback((id: string) => fetchShare(id), []);
 }
