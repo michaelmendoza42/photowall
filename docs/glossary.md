@@ -75,14 +75,14 @@ Whoever has entered the curator PIN in a browser. The curator sees every album, 
 ### In storage / on display
 The two states of an album under curation. Viewers see and pick only albums on display; albums in storage are visible only to the curator. Albums new to the library start in storage.
 
-- **Lives in:** `docs/product/photo-wall-experience.md`; stored as the `onDisplay` list in `albums.json` in the curation folder
+- **Lives in:** `docs/product/photo-wall-experience.md`; stored as the `onDisplay` list in the album settings in `curation.db`
 - **Change risk:** high — it decides what viewers can see
 - **Surfaced to users:** yes — to the curator, as the eye control on each album
 
 ### Default view
 The albums, picked by hand by the curator, that a wall shows before anyone picks albums. Picking albums replaces it.
 
-- **Lives in:** `docs/product/photo-wall-experience.md`; stored as `defaultView` in `albums.json`
+- **Lives in:** `docs/product/photo-wall-experience.md`; stored as `defaultView` in the album settings in `curation.db`
 - **Surfaced to users:** yes — to the curator, as the star on each album
 
 ### Hidden folder
@@ -94,7 +94,7 @@ A `_hidden` folder inside an album, holding photos the curator hid (Hide in the 
 - **Notes:** a `_hidden` folder made by hand counts too; every move the app makes is logged in `moves.log` in the curation folder
 
 ### Light edit
-The curator's non-destructive edit of one photo: crop, straighten, quarter turns, flips, temperature, exposure and the other light and color adjustments, blur, grain and a look. It is stored as a recipe in the curation folder (`edits.json`, logged in `edits.log`), never written into the photo file, and the server renders it into the photo's derivatives so everyone sees the edited photo.
+The curator's non-destructive edit of one photo: crop, straighten, quarter turns, flips, temperature, exposure and the other light and color adjustments, blur, grain and a look. It is stored as a recipe in the curation folder (`curation.db`, logged in `edits.log`), never written into the photo file, and the server renders it into the photo's derivatives so everyone sees the edited photo.
 
 - **Lives in:** `docs/product/photo-wall-experience.md`; code in `src/shared/api/edits.ts`, `src/server/curation/edits.ts`, `src/server/media/edit-render.ts`, `src/client/src/features/editor/`
 - **Change risk:** medium — it changes how photos look and their shape on the wall, but never the files
@@ -102,14 +102,14 @@ The curator's non-destructive edit of one photo: crop, straighten, quarter turns
 - **Notes:** the editor previews with Pixi's ColorMatrixFilter using the same color matrix the server applies, so colors match exactly; blur and grain are close, not pixel-identical
 
 ### Favorites (Starred album, formerly Best of)
-A virtual album of the photos the curator starred. It isn't a folder: stars are stored as a list of photo paths (`starred.json` in the curation folder). Viewers see a starred photo in it even when the photo's own album is in storage; hidden photos are left out.
+A virtual album of the photos the curator starred. It isn't a folder: a star is a flag on the photo in `curation.db`, so it follows the photo when it moves. Viewers see a starred photo in it even when the photo's own album is in storage; hidden photos are left out.
 
 - **Lives in:** `docs/product/photo-wall-experience.md`; code in `src/server/curation/catalog.ts`
 - **Surfaced to users:** yes — "★ Favorites" at the top of the album picker; the ☆ Favorite button (★ Unfavorite once starred) in the photo view for the curator
-- **Notes:** called "starred" in code and `starred.json`
+- **Notes:** called "starred" in code
 
 ### Private photo
-A photo the curator marked private: guests never see it (authorized guests do), in its album or in Favorites, but it stays in place and the curator still sees it. Stored as a list of paths in `private.json` in the curation folder. Different from a hidden photo, which is a bad shot moved into `_hidden`.
+A photo the curator marked private: guests never see it (authorized guests do), in its album or in Favorites, but it stays in place and the curator still sees it. Stored as a flag on the photo in `curation.db`. Different from a hidden photo, which is a bad shot moved into `_hidden`.
 
 - **Lives in:** `docs/product/photo-wall-experience.md`; code in `src/server/curation/catalog.ts`
 - **Surfaced to users:** to the curator — "Make private" / "🔒 Private" in the photo view
@@ -128,10 +128,18 @@ A short link, derived from its content, to a set of albums plus the photo in the
 - **Surfaced to users:** yes — "Copy link to this view" in the menu
 
 ### Curation folder
-Where curation state lives: `albums.json`, `moves.log`, `edits.json`, `edits.log`, `shares/`, `starred.json`, `private.json`, the hashed `curator-pin`, the one-time `setup-code` and the session secret. Defaults to `<data root>/curation`; `PHOTO_WALL_CURATION_ROOT` moves it. Unlike the snapshot and thumbnail cache it can't be rebuilt, so keep it when clearing the data root and back it up.
+Where curation state lives: `curation.db` (the photo registry, album settings, and every photo's flags, frame, light edit and review measures), `moves.log`, `edits.log`, `shares/`, the hashed `curator-pin` and `vip-pin`, the one-time `setup-code`, the session secret and `backups/`. Defaults to `<data root>/curation`; `PHOTO_WALL_CURATION_ROOT` moves it. Unlike the snapshot and thumbnail cache it can't be rebuilt, so keep it when clearing the data root and back it up.
 
 - **Lives in:** `docs/runbooks/photo-wall-docker-lan.md`
 - **Change risk:** high — losing it puts every album back in storage
+
+### Photo id
+A photo's permanent id, used in URLs, share links and every curation record. It never changes: not when the curator hides or restores the photo, and not when a scan finds the file somewhere new (matched by name and size, or by size and modified time). Photos that existed before the photo registry kept the id they already had, a hash of their path at that time; new photos get one the same way if it's free.
+
+- **Lives in:** the `photos` table in `curation.db`; code in `src/server/curation/store.ts`
+- **Change risk:** high — share links and saved spots name photos by it
+- **Surfaced to users:** no
+- **Notes:** a photo whose file disappears stays registered with its curation and gets its id back if the file returns
 
 ### Two-axis trackpad panning
 The MVP motion model for the photo wall: trackpad wheel deltas drive simultaneous horizontal and vertical camera movement across the wall, rather than only vertical scrolling.
@@ -313,7 +321,7 @@ The one photo per album (folder) the curator makes its centerpiece; the wall dra
 
 - **Lives in:** `docs/product/photo-wall-experience.md`
 - **Why it exists:** lets the curator lead each album with its best photo instead of a uniform mosaic
-- **Used by:** curation storage (`featured.json`, `frames.json`), the radial wall layout, frame drawing (`featuredFrames.ts`), and texture tier selection
+- **Used by:** curation storage (`curation.db`), the radial wall layout, frame drawing (`featuredFrames.ts`), and texture tier selection
 - **Change risk:** medium — changes wall layout around album centers and curator controls
 - **Surfaced to users:** yes — the large photo on the wall, and "Make featured" for the curator
 - **Notes:** at most one per folder (featuring another asks before replacing it); never cropped; framed in a chosen frame or Random (new each page load); always screen-sharp, even on the zoomed-out overview; none for Favorites; a private one is not shown to guests
@@ -323,7 +331,7 @@ How the wall is hung: no spacing (photos edge to edge), spacing (an even gap of 
 
 - **Lives in:** `docs/product/photo-wall-experience.md`
 - **Why it exists:** lets the wall read as a real photo wall at home, not only as a mosaic
-- **Used by:** the wall layout (`wallSpacing.ts`, `useRadialWallLayout.ts`), Pixi rendering (frames, shadows), the menu's Wall section and the curator's defaults (`albums.json` `display`)
+- **Used by:** the wall layout (`wallSpacing.ts`, `useRadialWallLayout.ts`), Pixi rendering (frames, shadows), the menu's Wall section and the curator's defaults (`display` in the album settings)
 - **Change risk:** medium — changes layout, rendering and controls together
 - **Surfaced to users:** yes — Wall section of the menu
 - **Notes:** the app works out the gap from the tile size; with frames, photos are never cropped and the mat absorbs the mosaic's stretching; changing it fades to black and back; the curator sets the default, each viewer can choose their own
@@ -333,7 +341,7 @@ The picture frame style and the mat inside it that a photo hangs in, on a framed
 
 - **Lives in:** `docs/product/photo-wall-experience.md`
 - **Why it exists:** gives each photo a realistic frame and lets the curator choose it
-- **Used by:** curation storage (`frames.json`), frame drawing (`featuredFrames.ts`), the curator's Frame picker
+- **Used by:** curation storage (`curation.db`), frame drawing (`featuredFrames.ts`), the curator's Frame picker
 - **Change risk:** low to medium — rendering only; every frame and mat takes the same space, so the layout never depends on them
 - **Surfaced to users:** yes — on framed walls, in the photo view when frames are on, and in the curator's Frame picker
 - **Notes:** unpicked photos get a random frame each page load (in each browser) with that frame's own mat

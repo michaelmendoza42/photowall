@@ -8,7 +8,7 @@ Current Fastify + TypeScript backend.
 - `scanner/` — recursive library walk, supported-file filtering, metadata extraction, and year inference helpers
 - `snapshots/` — library snapshot lifecycle and persisted scan state
 - `query/` — paginated photo-query filtering and cursor helpers
-- `curation/` — curator sessions, album display settings, the per-visitor catalog, photo moves into `_hidden`, light-edit recipes, and share links
+- `curation/` — `store.ts` (curation.db: the photo registry and every per-photo record, keyed by permanent photo id), `auth.ts` (PINs and session tokens), the per-visitor catalog, photo moves into `_hidden`, light-edit recipes, and share links
 - `media/` — media source resolution, derivative-image generation/cache helpers, and rendering light edits
 - `routes/` — HTTP routes for health, library status/facets, photos, curation and share links, and media
 - `services/` — production static-client mounting

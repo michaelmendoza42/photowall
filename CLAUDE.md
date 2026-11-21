@@ -15,7 +15,8 @@ npx vitest run -t "name substring"                                            # 
 npm run test:browser       # Playwright; webServer runs fixtures:generate + build + start on :5176
 npx playwright test playwright/wheel-momentum.spec.ts --project=chromium-desktop   # one spec
 npm run build && npm start # production build (dist/client + dist/server) and run
-npm run curation:reconcile # after moving library folders on disk: re-key stars/private/edits/albums/shares (dry run; add -- --apply)
+npm run curation:migrate   # dry run of the one-time JSON → curation.db import the server does on first start
+npm run curation:reconcile # only for a curation folder from before curation.db; scans re-key moved photos on their own now
 npm run viz:packer         # packer visualizer on :5202: the framed wall step by step, seams and measures (library albums via VIZ_API, default :5200)
 npm run report:packer      # the visualizer's measures over a fixed set of walls, with a score to compare packer changes by
 ```
@@ -32,6 +33,7 @@ Single-package TypeScript app: `src/server` (Fastify), `src/client` (React + Vit
 - `LibraryService` (`snapshots/`) validates the read-only library root and the writable data root, which must not overlap. It runs a recursive scan (`scanner/`) on startup and persists a snapshot under the data root. A rescan means a restart.
 - `query/` applies year/folder filters and cursor pagination over the snapshot for `routes/photos.ts`.
 - `DerivativeService` (`media/`) generates sharp-resized thumbnails in size tiers and caches them on disk under the data root. `routes/media.ts` serves them. The client asks for higher tiers as zoom increases.
+- `CurationService` (`curation/`) holds the curator's actions and builds each role's catalog. State is in `curation.db` (`store.ts`): a photo registry gives every photo a permanent id (scans match moved files to it), and flags, frames, edits, review measures and album settings are keyed by it. `auth.ts` owns PINs and session tokens; `routes/curation-role.ts` is the only code that reads cookies.
 - In production, `services/static-client.ts` serves `dist/client`.
 
 **Client wall** (`src/client/src/features/wall/`) is where most of the complexity lives:
