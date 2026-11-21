@@ -1,19 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
-import {
-  FRAME_PUT_BACK_MS,
-  LIFT_PERSPECTIVE_WIDTHS,
-  centeredBox,
-  depthForScale,
-  flatFlightTransform,
-  flightPose,
-  lerpLiftRect,
-  simulateLift,
-  wallTileRect,
-  type LiftGrip,
-  type LiftRect,
-  type WallTileSpot,
-} from '../wall/frameLift.js';
-import { FOCUS_GLIDE_MS } from '../wall/useCameraGlide.js';
+import { FRAME_PUT_BACK_MS, LIFT_PERSPECTIVE_WIDTHS, centeredBox, depthForScale, flatFlightTransform, flightPose, lerpLiftRect, simulateLift, type LiftGrip, type LiftRect } from '../layout/frameLift.js';
+import { wallTileRect, type WallTileSpot } from '../../lib/wallTiles.js';
+import { FOCUS_GLIDE_MS } from '../../lib/useCameraGlide.js';
 
 /**
  * On a framed wall the photo view picks the framed photo up off the wall

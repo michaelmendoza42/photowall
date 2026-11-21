@@ -1,6 +1,6 @@
 import { GroupedWallView, type GroupedWallViewProps } from './GroupedWallView.js';
 import { SingleStreamWallView } from './SingleStreamWallView.js';
-import type { GroupedWallFoundation } from './groupedWall.js';
+import type { GroupedWallFoundation } from '../layout/groupedWall.js';
 
 export interface PhotoWallSurfaceProps
   extends Omit<GroupedWallViewProps, 'groupedFoundation'> {

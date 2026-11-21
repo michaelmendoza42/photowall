@@ -20,8 +20,8 @@ import {
   buildRadialWallLayout,
   groupPhotosByDirectory,
   type RadialWallGroup,
-} from '../src/client/src/features/wall/radialWall.js';
-import { DEFAULT_MOSAIC_COLUMN_FACTORS } from '../src/client/src/features/wall/worldWidth.js';
+} from '../src/client/src/features/layout/radialWall.js';
+import { DEFAULT_MOSAIC_COLUMN_FACTORS } from '../src/client/src/features/layout/worldWidth.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const outDir = path.resolve(here, '..', 'artifacts', 'layout');

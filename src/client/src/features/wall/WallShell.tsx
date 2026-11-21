@@ -27,7 +27,7 @@ import { usePhotoCurationActions } from './shell/usePhotoCurationActions.js';
 import { useShareLink } from './shell/useShareLink.js';
 import { useSpacingVeil } from './shell/useSpacingVeil.js';
 import { useWallSpotPersistence } from './shell/useWallSpotPersistence.js';
-import { resolvePhotoFrame } from './featuredFrames.js';
+import { resolvePhotoFrame } from '../layout/featuredFrames.js';
 import { CurationToast, type CurationToastState } from './CurationToast.js';
 import {
   ConfigErrorState,
@@ -39,7 +39,7 @@ import {
   SnapshotChangedState,
 } from './WallScreens.js';
 import { PhotoWallSurface } from './PhotoWallSurface.js';
-import { isShownFromBestOf, photoAlbumName } from './albumAreas.js';
+import { isShownFromBestOf, photoAlbumName } from '../layout/albumAreas.js';
 
 export interface WallShellProps {
   /** The PIN form the page opened on (the unlisted curator and VIP routes). */

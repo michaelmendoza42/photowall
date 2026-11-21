@@ -2,7 +2,7 @@
 // with `translate(x, y) scale(scale)` about its own center, and the frame's
 // untransformed center sits at the viewport center.
 
-import type { ScreenPoint } from '../wall/zoomInput.js';
+import type { ScreenPoint } from '../../lib/zoomInput.js';
 
 export const MIN_LIGHTBOX_ZOOM = 1;
 export const MAX_LIGHTBOX_ZOOM = 4;

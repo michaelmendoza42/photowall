@@ -27,7 +27,7 @@ import {
   WALK_SPEED,
 } from '../hallMotion.js';
 import { LOAD_RADIUS, MODAL_TIER_BUDGET, planHallTextures } from '../hallTextures.js';
-import { measureHoles } from '../../wall/wallMetrics.js';
+import { measureHoles } from '../../layout/wallMetrics.js';
 import { bendAngle, bendPoint, ringRadius, ringRepeats, RING_MIN_RADIUS } from '../hallShape.js';
 
 function photo(index: number, overrides: Partial<PhotoQueryRecord> = {}): PhotoQueryRecord {

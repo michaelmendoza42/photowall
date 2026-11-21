@@ -6,9 +6,10 @@ import {
   cameraCenteredOnTile,
   tileNearestViewportCenter,
 } from '../focusNavigation.js';
-import { buildRadialWallLayout, type RadialWallLayout } from '../radialWall.js';
-import { buildWallLayout, cameraHeldOnCenterPhoto, cameraOnWallCenter } from '../useRadialWallLayout.js';
-import { DEFAULT_MOSAIC_COLUMN_FACTORS } from '../worldWidth.js';
+import { buildRadialWallLayout, type RadialWallLayout } from '../../layout/radialWall.js';
+import { buildWallLayout } from '../../layout/wallLayout.js';
+import { cameraHeldOnCenterPhoto, cameraOnWallCenter } from '../useRadialWallLayout.js';
+import { DEFAULT_MOSAIC_COLUMN_FACTORS } from '../../layout/worldWidth.js';
 
 function photo(group: number, index: number): PhotoQueryRecord {
   const portrait = (index * 7919 + group * 31) % 3 === 0;

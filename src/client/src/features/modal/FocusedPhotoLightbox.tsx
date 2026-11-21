@@ -10,8 +10,8 @@ import {
 import { WheelGestures, type WheelEventData } from 'wheel-gestures';
 import Lightbox, { type SlideImage } from 'yet-another-react-lightbox';
 import type { PhotoQueryRecord } from '../../../../shared/api/photos.js';
-import { computeFocusedPhotoRenderSize } from '../wall/hoverPreview.js';
-import { photoAlbumName } from '../wall/albumAreas.js';
+import { computeFocusedPhotoRenderSize } from '../layout/hoverPreview.js';
+import { photoAlbumName } from '../layout/albumAreas.js';
 import {
   FRAME_CHOICES,
   FRAME_MATS,
@@ -20,20 +20,14 @@ import {
   type FrameStyle,
   type PhotoFrame,
 } from '../../../../shared/api/curation.js';
-import {
-  FRAME_LABELS,
-  isFancyFrame,
-  galleryFrameDataUrl,
-  galleryMouldingRatio,
-  MAT_LABELS,
-  tileFrameGeometry,
-} from '../wall/featuredFrames.js';
-import { framedPhotoAspect, galleryFrameGeometry } from '../wall/wallSpacing.js';
+import { FRAME_LABELS, isFancyFrame, galleryMouldingRatio, MAT_LABELS, tileFrameGeometry } from '../layout/featuredFrames.js';
+import { galleryFrameDataUrl } from '../../lib/frameCanvas.js';
+import { framedPhotoAspect, galleryFrameGeometry } from '../layout/wallSpacing.js';
 import {
   MAX_WHEEL_ZOOM_STEP,
   WHEEL_ZOOM_SENSITIVITY,
   type ScreenPoint,
-} from '../wall/zoomInput.js';
+} from '../../lib/zoomInput.js';
 import {
   LIGHTBOX_ZOOM_FIT,
   clampLightboxPan,
@@ -47,9 +41,9 @@ import {
   resolveWallMediaSource,
   type WallMediaSourcePhoto,
   type WallMediaSourceResolver,
-} from '../wall/mediaSourceResolver.js';
+} from '../../lib/mediaSourceResolver.js';
 import { useFramePickUp, type FramePickUp } from './useFramePickUp.js';
-import { FrameSides } from '../wall/FrameSides.js';
+import { FrameSides } from '../../lib/FrameSides.js';
 import type { ReviewFlag } from '../../../../shared/api/review.js';
 
 export interface FocusedPhotoLightboxProps {

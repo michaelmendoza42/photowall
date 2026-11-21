@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { PhotoQueryRecord } from '../../../../../shared/api/photos.js';
-import { packJustifiedRows } from '../packer.js';
+import { packJustifiedRows } from '../../layout/packer.js';
 import {
   buildSingleStreamRenderWindow,
   projectSingleStreamViewport,

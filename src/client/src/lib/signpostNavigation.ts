@@ -1,5 +1,5 @@
-import type { CameraState } from '../../state/camera.js';
-import { wrapTravelOffset } from '../../state/camera.js';
+import type { CameraState } from '../state/camera.js';
+import { wrapTravelOffset } from '../state/camera.js';
 
 export function computeWrapAwareCameraTarget(input: {
   camera: CameraState;

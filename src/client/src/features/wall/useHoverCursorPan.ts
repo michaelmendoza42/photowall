@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, type MutableRefObject } from "react";
 import { panBy, type CameraState } from "../../state/camera.js";
-import { computeHoverCursorPan, type PreviewRect } from "./hoverPreview.js";
+import { computeHoverCursorPan, type PreviewRect } from "../layout/hoverPreview.js";
 
 /** Hover this long before sliding, so sweeping across the wall doesn't pan it. */
 export const HOVER_PAN_DWELL_MS = 250;

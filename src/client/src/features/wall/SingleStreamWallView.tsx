@@ -15,17 +15,13 @@ import {
 import {
 	computeHoverPopRect,
 	HOVER_RESUME_AFTER_WHEEL_MS,
-} from "./hoverPreview.js";
+} from "../layout/hoverPreview.js";
 import { WallHoverPopLayer } from "./WallHoverPop.js";
-import { FRAMED_HOVER_MIN_SCALE, gripAt, type LiftGrip } from "./frameLift.js";
+import { FRAMED_HOVER_MIN_SCALE, gripAt, type LiftGrip } from "../layout/frameLift.js";
 import { useHoverCursorPan } from "./useHoverCursorPan.js";
 import { useWallFocusNavigator } from "./useWallFocusNavigator.js";
-import {
-	useCenterCameraOnLayout,
-	useTileFrames,
-	useRadialWallLayout,
-} from "./useRadialWallLayout.js";
-import { useCameraGlide } from "./useCameraGlide.js";
+import { useCenterCameraOnLayout, useTileFrames, useRadialWallLayout } from "./useRadialWallLayout.js";
+import { useCameraGlide } from "../../lib/useCameraGlide.js";
 import type { WallFocusNavigator } from "./focusNavigation.js";
 import { PixiWallSurface } from "./PixiWallSurface.js";
 import { WallSunlight } from "./WallSunlight.js";
@@ -39,7 +35,7 @@ import {
 	wheelZoom,
 	zoomAnchorDelta,
 	type ScreenPoint,
-} from "./zoomInput.js";
+} from "../../lib/zoomInput.js";
 import { useRafCameraPublisher } from "./useRafCameraPublisher.js";
 import { usePanMomentum } from "./usePanMomentum.js";
 import {
@@ -63,7 +59,7 @@ import { DEFAULT_OVERSCAN, type LayoutOverscan } from "../../state/layout.js";
 import {
 	resolveWallMediaSource,
 	type WallMediaSourceResolver,
-} from "./mediaSourceResolver.js";
+} from "../../lib/mediaSourceResolver.js";
 import {
 	panBy,
 	withViewport,

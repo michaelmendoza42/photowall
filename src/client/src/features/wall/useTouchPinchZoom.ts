@@ -1,5 +1,5 @@
 import { useEffect, type MutableRefObject, type RefObject } from "react";
-import { pinchZoom, type ScreenPoint } from "./zoomInput.js";
+import { pinchZoom, type ScreenPoint } from "../../lib/zoomInput.js";
 
 export function useTouchPinchZoom(
 	containerRef: RefObject<HTMLElement>,

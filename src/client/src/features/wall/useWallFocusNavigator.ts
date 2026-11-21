@@ -7,7 +7,7 @@ import {
   tileNearestViewportCenter,
   type WallFocusNavigator,
 } from './focusNavigation.js';
-import type { PackerResult } from './packer.js';
+import type { PackerResult } from '../layout/packer.js';
 
 /**
  * Registers this wall view's next/previous handle on `navigatorRef`.

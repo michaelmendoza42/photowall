@@ -1,4 +1,4 @@
-import { HOVER_POP_SCALE } from '../src/client/src/features/wall/hoverPreview.js';
+import { HOVER_POP_SCALE } from '../src/client/src/features/layout/hoverPreview.js';
 import { expect, test, type Locator, type Page, type TestInfo } from '@playwright/test';
 
 test.describe('photo wall hover / click / modal contract', () => {

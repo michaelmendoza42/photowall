@@ -5,10 +5,10 @@ import {
 import {
   resolveWallMediaSource,
   type WallMediaSourceResolver,
-} from './mediaSourceResolver.js';
+} from '../../lib/mediaSourceResolver.js';
 import type { FrameMat, FrameStyle } from '../../../../shared/api/curation.js';
-import { frameDepth, tileFrameGeometry } from './featuredFrames.js';
-import { DEFAULT_WALL_ZOOM } from './zoomInput.js';
+import { frameDepth, tileFrameGeometry } from '../layout/featuredFrames.js';
+import { DEFAULT_WALL_ZOOM } from '../../lib/zoomInput.js';
 
 export interface PixiSceneTileInput {
   key: string;

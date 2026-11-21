@@ -19,7 +19,7 @@ import {
 } from '../../../state/focusedPhoto.js';
 import type { PhotoQueryRecord } from '../../../../../shared/api/photos.js';
 import type { FramePickUp } from '../../modal/useFramePickUp.js';
-import { findWallTile, pickUpOrigin, wallTileAspect } from '../frameLift.js';
+import { findWallTile, pickUpOrigin, wallTileAspect } from '../../../lib/wallTiles.js';
 import type { FocusStepDirection, WallFocusNavigator } from '../focusNavigation.js';
 
 export interface ReviewQueueState {

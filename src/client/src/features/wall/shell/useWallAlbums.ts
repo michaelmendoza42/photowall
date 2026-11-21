@@ -5,9 +5,9 @@ import type {
   PhotoQueryRecord,
   PhotosQuerySuccessResponse,
 } from '../../../../../shared/api/photos.js';
-import { deriveActiveAlbumAreaCount } from '../activeAlbumAreaCount.js';
-import { deriveAlbumAreas, isShownFromBestOf, type AlbumAreaDescriptor } from '../albumAreas.js';
-import { deriveGroupedWallFoundation, type GroupedWallFoundation } from '../groupedWall.js';
+import { deriveActiveAlbumAreaCount } from '../../layout/activeAlbumAreaCount.js';
+import { deriveAlbumAreas, isShownFromBestOf, type AlbumAreaDescriptor } from '../../layout/albumAreas.js';
+import { deriveGroupedWallFoundation, type GroupedWallFoundation } from '../../layout/groupedWall.js';
 
 /** How the wall's photos group into album areas, and which are featured. */
 export function useWallAlbums({

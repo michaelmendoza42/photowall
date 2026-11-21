@@ -4,9 +4,9 @@
 // to compare changes by (lower is better). npm run report:packer
 import { it } from 'vitest';
 import type { PhotoQueryRecord } from '../../src/shared/api/photos.js';
-import { buildWallLayout } from '../../src/client/src/features/wall/useRadialWallLayout.js';
-import { measureWall } from '../../src/client/src/features/wall/wallMetrics.js';
-import { computeWorldWidth, WORLD_WIDTH_MIN } from '../../src/client/src/features/wall/worldWidth.js';
+import { buildWallLayout } from '../../src/client/src/features/layout/wallLayout.js';
+import { measureWall } from '../../src/client/src/features/layout/wallMetrics.js';
+import { computeWorldWidth, WORLD_WIDTH_MIN } from '../../src/client/src/features/layout/worldWidth.js';
 
 const API = process.env['VIZ_API'] ?? 'http://127.0.0.1:5200';
 const SCREENS: Array<[number, number]> = [

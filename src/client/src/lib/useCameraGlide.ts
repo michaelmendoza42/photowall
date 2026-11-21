@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, type MutableRefObject } from "react";
-import { panBy, panTo, type CameraState } from "../../state/camera.js";
+import { panBy, panTo, type CameraState } from "../state/camera.js";
 import { easeOutCubic } from "./signpostNavigation.js";
 
 /** How long a focus step takes to glide the wall to the new photo. */

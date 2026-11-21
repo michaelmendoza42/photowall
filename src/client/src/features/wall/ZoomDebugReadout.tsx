@@ -1,4 +1,4 @@
-import { MAX_WALL_ZOOM, MIN_WALL_ZOOM } from "./zoomInput.js";
+import { MAX_WALL_ZOOM, MIN_WALL_ZOOM } from "../../lib/zoomInput.js";
 
 // Temporary: shows the live wall zoom while Michael picks the zoom limits.
 export function ZoomDebugReadout(props: { zoom: number }): JSX.Element {

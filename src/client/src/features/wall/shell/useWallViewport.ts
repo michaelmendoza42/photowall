@@ -6,7 +6,7 @@ import {
   type CameraState,
 } from '../../../state/camera.js';
 import type { WallStats } from '../WallCanvas.js';
-import { computeWorldWidth, WORLD_WIDTH_MAX } from '../worldWidth.js';
+import { computeWorldWidth, WORLD_WIDTH_MAX } from '../../layout/worldWidth.js';
 
 /** The wall camera, kept to the window's size and the laid-out wall's bounds. */
 export function useWallViewport(): {
