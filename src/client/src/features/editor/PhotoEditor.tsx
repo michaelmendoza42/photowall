@@ -20,7 +20,7 @@ import {
 } from '../../../../shared/api/editWarp.js';
 import { mediaOriginalPath } from '../../../../shared/api/media.js';
 import type { PhotoQueryRecord } from '../../../../shared/api/photos.js';
-import { fetchPhotoCamera } from '../../api/curation.js';
+import { usePhotoCamera } from '../../hooks/useCuration.js';
 import { CropOverlay } from './CropOverlay.js';
 import { centeredCrop, keepCropInside, type ScreenRect } from './cropMath.js';
 import { EditorScene } from './editorScene.js';
@@ -140,22 +140,15 @@ export function PhotoEditor(props: PhotoEditorProps): JSX.Element {
   const [loadError, setLoadError] = useState<string | null>(null);
   const [layoutTick, setLayoutTick] = useState(0);
   /** Focal length from the photo's EXIF: undefined while loading, null when unknown. */
-  const [cameraFocal, setCameraFocal] = useState<number | null | undefined>(undefined);
+  const cameraQuery = usePhotoCamera(photo.id);
+  const cameraFocal: number | null | undefined = cameraQuery.isPending
+    ? undefined
+    : (cameraQuery.data?.focal35 ?? null);
   const [autoBusy, setAutoBusy] = useState<AutoMode | null>(null);
   const [autoMessage, setAutoMessage] = useState<string | null>(null);
   /** The frame Auto found, in the turned photo, for "Crop to frame". */
   const [found, setFound] = useState<{ quad: Point[]; rotation: EditRotation; lens: number } | null>(null);
   const cropping = tab === 'crop';
-
-  useEffect(() => {
-    let live = true;
-    fetchPhotoCamera(photo.id)
-      .then((camera) => live && setCameraFocal(camera.focal35))
-      .catch(() => live && setCameraFocal(null));
-    return () => {
-      live = false;
-    };
-  }, [photo.id]);
 
   useEffect(() => {
     const stage = stageRef.current;

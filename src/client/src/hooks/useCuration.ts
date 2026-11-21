@@ -10,6 +10,7 @@ import type {
   CurationSessionResponse,
   FrameChoice,
   FrameMat,
+  PhotoFeaturedConflictResponse,
   WallDisplaySettings,
 } from '../../../shared/api/curation.js';
 import {
@@ -32,15 +33,18 @@ import {
   setPhotoFeatured,
   setPhotoFrame,
   setDisplayDefaults,
+  fetchPhotoCamera,
+  fetchReviewQueue,
   fetchReviewStatus,
   setPhotoFlagged,
   setPhotoProcessed,
   startReviewScan,
   stopReviewScan,
 } from '../api/curation.js';
-import type { ResolvedPhotoFilters } from '../../../shared/api/photos.js';
-import type { ReviewStatusResponse } from '../../../shared/api/review.js';
-import type { PhotoEdit } from '../../../shared/api/edits.js';
+import { ApiError } from '../api/http.js';
+import type { PhotoQueryRecord, ResolvedPhotoFilters } from '../../../shared/api/photos.js';
+import type { ReviewQueueResponse, ReviewStatusResponse } from '../../../shared/api/review.js';
+import type { PhotoCameraResponse, PhotoEdit } from '../../../shared/api/edits.js';
 import { queryKeys } from './queryKeys.js';
 
 export function useCurationSession(): UseQueryResult<CurationSessionResponse> {
@@ -186,6 +190,13 @@ export function useSetPhotoFeatured() {
   });
 }
 
+/** The album's current featured photo, when featuring failed because of it. */
+export function featuredConflictPhoto(err: unknown): PhotoQueryRecord | null {
+  if (!(err instanceof ApiError) || err.status !== 409) return null;
+  const body = err.body as Partial<PhotoFeaturedConflictResponse> | null;
+  return body?.error === 'featured_exists' && body.current ? body.current : null;
+}
+
 export function useSetPhotoFrame() {
   const qc = useQueryClient();
   return useMutation({
@@ -271,5 +282,28 @@ export function useReviewMark() {
         ? setPhotoProcessed(input.photoId, input.processed)
         : setPhotoFlagged(input.photoId, input.flagged),
     onSuccess: () => refreshWall(qc),
+  });
+}
+
+/**
+ * Load the review queue to step through. A one-shot action: the queue is a
+ * list taken when review starts, not a cache to keep fresh.
+ */
+export function useLoadReviewQueue() {
+  return useMutation<ReviewQueueResponse, Error, ResolvedPhotoFilters | null>({
+    mutationFn: (filters) => fetchReviewQueue(filters),
+  });
+}
+
+/**
+ * A photo's camera details from EXIF (its focal length): pending while
+ * loading; an error means unknown. Asked once per photo, never retried.
+ */
+export function usePhotoCamera(photoId: string): UseQueryResult<PhotoCameraResponse> {
+  return useQuery({
+    queryKey: queryKeys.photoCamera(photoId),
+    queryFn: () => fetchPhotoCamera(photoId),
+    retry: false,
+    staleTime: Infinity,
   });
 }
