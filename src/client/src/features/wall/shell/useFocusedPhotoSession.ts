@@ -61,6 +61,8 @@ export interface FocusedPhotoSession {
    * hand flag), so it leaves the queue; the view stays on it.
    */
   processInQueue: (photo: PhotoQueryRecord) => void;
+  /** A curator change to a photo: show it, and mark it processed in the queue. */
+  applyChange: (photo: PhotoQueryRecord) => void;
 }
 
 /**
@@ -135,6 +137,14 @@ export function useFocusedPhotoSession({
       );
     },
     [reviewMarkMutate],
+  );
+
+  const applyChange = useCallback(
+    (photo: PhotoQueryRecord) => {
+      setFocusedPhoto((prev) => updateFocusedPhoto(prev, photo));
+      processInQueue(photo);
+    },
+    [processInQueue],
   );
 
   const handlePhotoOpen = useCallback((photo: PhotoQueryRecord): true => {
@@ -251,5 +261,6 @@ export function useFocusedPhotoSession({
     reviewQueueRef,
     startQueue,
     processInQueue,
+    applyChange,
   };
 }

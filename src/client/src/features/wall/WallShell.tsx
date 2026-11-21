@@ -11,7 +11,6 @@ import {
 } from '../../hooks/useInfinitePhotos.js';
 import {
   useMovePhoto,
-  usePhotoEdit,
   useSetPhotoFeatured,
   useSetPhotoFrame,
   useSetPhotoPrivate,
@@ -38,6 +37,7 @@ import { useWallDisplay } from './shell/useWallDisplay.js';
 import { useSpacingVeil } from './shell/useSpacingVeil.js';
 import { derivePhotoPageData, useWallPhotos } from './shell/useWallPhotos.js';
 import { useFocusedPhotoSession } from './shell/useFocusedPhotoSession.js';
+import { useEditorSession } from './shell/useEditorSession.js';
 import { useWallSpotPersistence } from './shell/useWallSpotPersistence.js';
 import { useShareLink } from './shell/useShareLink.js';
 import { resolvePhotoFrame } from './featuredFrames.js';
@@ -146,11 +146,6 @@ export function WallShell({ pinEntryRoute, shareId }: WallShellProps): JSX.Eleme
   const curatorFacetsQuery = useLibraryFacets(hasSnapshot && guestView, false);
   const treeFacets = guestView ? curatorFacetsQuery.data : facetsQuery.data;
   const movePhoto = useMovePhoto();
-  const photoEdit = usePhotoEdit();
-  const [editingPhoto, setEditingPhoto] = useState<PhotoQueryRecord | null>(null);
-  // "Auto straighten" opens the editor running Auto: General.
-  const [editAuto, setEditAuto] = useState<'general' | null>(null);
-  const [editError, setEditError] = useState<string | null>(null);
   const [toast, setToast] = useState<CurationToastState | null>(null);
   const dismissToast = useCallback(() => setToast(null), []);
   const curatorControls = useCuratorControls({ isCurator, setControlsError, setToast });
@@ -214,6 +209,8 @@ export function WallShell({ pinEntryRoute, shareId }: WallShellProps): JSX.Eleme
     reviewQueueRef,
     processInQueue,
   } = photoView;
+  const editorSession = useEditorSession({ onSaved: photoView.applyChange, setToast });
+  const { editingPhoto } = editorSession;
 
   // Review covers the albums on the wall, or the whole library.
   const reviewFilters = reviewScope === 'wall' ? (firstPage?.appliedFilters ?? null) : null;
@@ -600,14 +597,11 @@ export function WallShell({ pinEntryRoute, shareId }: WallShellProps): JSX.Eleme
     };
   }, [focusedPhotoRecord, isCurator, setPhotoPrivate, processInQueue]);
 
+  const openEditor = editorSession.open;
   const handleEditOpen = useMemo(() => {
     if (!focusedPhotoRecord || !isCurator) return undefined;
-    return () => {
-      setEditError(null);
-      setEditAuto(null);
-      setEditingPhoto(focusedPhotoRecord);
-    };
-  }, [focusedPhotoRecord, isCurator]);
+    return () => openEditor(focusedPhotoRecord);
+  }, [focusedPhotoRecord, isCurator, openEditor]);
 
   // Flag mode: a click on the wall flags the photo (or unflags it).
   const toggleFlag = useCallback(
@@ -711,44 +705,10 @@ export function WallShell({ pinEntryRoute, shareId }: WallShellProps): JSX.Eleme
       // Reviewing: mark it processed (if it isn't yet) and move on.
       onDone: () => (processed ? advanceReview() : mark({ processed: true }, advanceReview)),
       onToggleFlag: () => mark({ flagged: !flagged }),
-      onAutoStraighten: () => {
-        setEditError(null);
-        setEditAuto('general');
-        setEditingPhoto(photo);
-      },
+      onAutoStraighten: () => editorSession.openAuto(photo),
     };
-  }, [focusedPhotoRecord, canCurate, reviewMark.mutate, reviewMark.isPending, reviewQueue, advanceReview]);
+  }, [focusedPhotoRecord, canCurate, reviewMark.mutate, reviewMark.isPending, reviewQueue, advanceReview, editorSession.openAuto]);
 
-  // Save (or, with null, revert) an edit; the toast can undo it.
-  const runEdit = useCallback(
-    (photo: PhotoQueryRecord, edit: PhotoEdit | null) => {
-      const apply = (target: PhotoQueryRecord, next: PhotoEdit | null, undoable: boolean) => {
-        const previous = target.edit ?? null;
-        photoEdit.mutate(
-          { photoId: target.id, edit: next },
-          {
-            onSuccess: (result) => {
-              setEditingPhoto(null);
-              setFocusedPhoto((prev) => updateFocusedPhoto(prev, result.photo));
-              processInQueue(result.photo);
-              setToast({
-                message: `${next ? 'Edited' : 'Back to the original'}: ${target.filename}`,
-                ...(undoable
-                  ? { actionLabel: 'Undo', onAction: () => apply(result.photo, previous, false) }
-                  : {}),
-              });
-            },
-            onError: (err) => {
-              setEditError(`Could not save: ${err.message}`);
-              setToast({ message: `Could not save the edit: ${err.message}`, tone: 'error' });
-            },
-          },
-        );
-      };
-      apply(photo, edit, true);
-    },
-    [photoEdit, processInQueue],
-  );
 
   // Featured photos the wall draws as hero tiles: not those showing in
   // Favorites, which has no featured photo of its own.
@@ -956,12 +916,7 @@ export function WallShell({ pinEntryRoute, shareId }: WallShellProps): JSX.Eleme
       {editingPhoto && (
         <PhotoEditor
           photo={editingPhoto}
-          saving={photoEdit.isPending}
-          error={editError}
-          autoOnOpen={editAuto ?? undefined}
-          onCancel={() => setEditingPhoto(null)}
-          onSave={(edit) => runEdit(editingPhoto, isNeutralEdit(edit) ? null : edit)}
-          onRevert={() => runEdit(editingPhoto, null)}
+          {...editorSession.editor}
         />
       )}
 
