@@ -24,6 +24,23 @@ async function openFramedWall(page: Page): Promise<void> {
   await expect(page.getByTestId('wall-photo-tile').first()).toBeVisible();
 }
 
+/**
+ * Holds the hover lift at its start the moment it begins: the checks after
+ * a hover look at it and scrub through it by its own clock, and a fast page
+ * could otherwise finish the short lift before they look (it did once the
+ * sunlight was switched off). The tests finish it themselves.
+ */
+async function holdHoverLift(page: Page): Promise<void> {
+  await page.evaluate(() => {
+    const animate = Element.prototype.animate;
+    Element.prototype.animate = function (keyframes, options) {
+      const animation = animate.call(this, keyframes, options);
+      if (typeof options === 'object' && options?.id === 'wall-hover-lift') animation.pause();
+      return animation;
+    };
+  });
+}
+
 /** An ordinary-size tile fully on screen, nearest the middle. */
 async function pickVisibleTile(page: Page): Promise<Locator> {
   const tiles = page.getByTestId('wall-photo-tile');
@@ -83,6 +100,7 @@ test('hovering lifts a framed photo by where the mouse came on, swinging back by
   await openFramedWall(page);
   const tile = await pickVisibleTile(page);
   const box = (await tile.boundingBox())!;
+  await holdHoverLift(page);
   // Come onto the frame across its left edge, a little above the middle.
   await page.mouse.move(box.x - 30, box.y + box.height * 0.4);
   await page.mouse.move(box.x + 3, box.y + box.height * 0.4);
@@ -287,6 +305,7 @@ test('on a spaced wall an unframed photo is lifted and picked up flat', async ({
   await expect(page.getByTestId('wall-canvas')).toHaveAttribute('data-spacing', 'spaced');
   const tile = await pickVisibleTile(page);
   const tileBox = (await tile.boundingBox())!;
+  await holdHoverLift(page);
   await tile.hover();
   const pop = page.getByTestId('wall-hover-preview');
   await expect(pop).toHaveAttribute('data-canvas', 'true');

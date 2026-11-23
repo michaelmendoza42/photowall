@@ -38,19 +38,52 @@ import { featuredTileSize } from './featuredGeometry.js';
 import type { DecisionOption, GalleryTraceEvent, GalleryWallOptions } from './galleryWall.js';
 import { buildPackedRows, type PackedTile } from './packer.js';
 import { buildRegions, type RadialWallLayout } from './radialWall.js';
+import { stableUnitInterval } from './seeded.js';
 import { stableShufflePhotos } from './shuffle.js';
 import { framedCellAspect } from './wallSpacing.js';
 
 /** Grid cells per usual column width. */
 const CELLS_PER_COLUMN = 4;
-/** Widths (cells) an ordinary frame takes: 0.75 to 1.25 columns. */
-const WIDTHS = [3, 4, 5];
-/** Widths a favorite takes when it doesn't hang two columns wide. */
-const FAVORITE_WIDTHS = [6, 5];
-/** Widths a larger frame tries: about two columns. */
-const LARGE_WIDTHS = [8, 7];
+/** Widths (cells) an ordinary frame takes: 0.75 to 1.5 columns. */
+const WIDTHS = [3, 4, 5, 6];
+/** Widths a favorite takes: 1.5 to 2 columns. */
+const FAVORITE_WIDTHS = [8, 7, 6];
+/** Widths a larger frame tries: 2 to 2.5 columns. */
+const LARGE_WIDTHS = [10, 9, 8];
+/**
+ * The widest a favorite usually hangs, in usual columns. Where the
+ * featured photo's size cap would squash it, the whole wall's columns
+ * narrow until it fits (wallLayout).
+ */
+export const FAVORITE_COLUMNS = Math.max(...FAVORITE_WIDTHS) / CELLS_PER_COLUMN;
 /** The widths tried, for: ordinary, favorite, large, large favorite. */
 const WIDTH_CHOICES = [WIDTHS, [...FAVORITE_WIDTHS, ...WIDTHS], [...LARGE_WIDTHS, ...WIDTHS], [...LARGE_WIDTHS, ...FAVORITE_WIDTHS, ...WIDTHS]];
+/**
+ * The usual width each ordinary photo is given (its own, the same every
+ * load) and the share of photos given it: most one column, the rest
+ * spread smaller and larger, so the wall's sizes vary (Michael,
+ * 2026-11-22: "there should be a wider variance in photo sizes").
+ */
+const USUAL_WIDTHS: ReadonlyArray<readonly [width: number, share: number]> = [
+  [3, 0.25],
+  [4, 0.4],
+  [5, 0.25],
+  [6, 0.1],
+];
+/** What a frame a column off its photo's usual width costs. */
+const OFF_USUAL = 150;
+/** A loop join may run straight (no frame across it) at most this far (cells)... */
+const JOIN_MAX_STRAIGHT = 2 * CELLS_PER_COLUMN;
+/** ...or a repeat is hung across it there, in up to this many rounds. */
+const JOIN_BREAK_ROUNDS = 3;
+/** What an original hung again by a loop join pays per cell it moves from where it was... */
+const JOIN_MOVE_COST = 6;
+/** ...for not hanging across the join (the line it breaks)... */
+const JOIN_NOT_ACROSS = 300;
+/** ...and for a size other than the one it had. */
+const JOIN_RESIZE_COST = 40;
+/** How far (cells) either side of a loop join its repeats are taken down and hung again. */
+const JOIN_BAND = Math.round(CELLS_PER_COLUMN * 1.5);
 /** No frame shorter than this (cells): half a column. */
 const MIN_HEIGHT = 2;
 /** A gap narrower than this beside a frame can't take another frame: the mat closes it. */
@@ -79,7 +112,7 @@ const LOOSE_COST = 120;
 /** What a favorite that could hang two columns wide near the middle costs hung any smaller. */
 const NOT_HUNG_LARGER = 100;
 /** What a frame whose height on the grid is a whole height off its photo's shape costs. */
-const ROUNDING_COST = 250;
+const ROUNDING_COST = 400;
 /** What hanging a photo ahead of each favorite waiting in line costs. */
 const FAVORITE_WAIT = 60;
 /** Pockets up to this deep (cells) that no frame filled get taken up by the mats around them... */
@@ -179,6 +212,12 @@ interface Frame extends Rect {
   hero: boolean;
   /** Taken down in the cleanup (a repeat making way for a better fit). */
   gone?: boolean;
+  /**
+   * Stands in, while a loop join is hung, for the part of a frame that
+   * crosses the wall's edge and shows on the far side: nothing hangs
+   * there, and the cleanup never moves, grows or takes it down.
+   */
+  pinned?: boolean;
   /** The featured tile's own size (px), for a hero. */
   size?: { width: number; height: number };
 }
@@ -208,7 +247,8 @@ interface Spot {
 
 export function buildSpiralWallLayout(options: GalleryWallOptions): RadialWallLayout {
   const { trace, ...quiet } = options;
-  const first = hangSpiral(quiet, null);
+  // Trial hangings compare sizes; only the one kept has its loop joins hung.
+  const first = hangSpiral(quiet, null, null, false, false);
   if (!first) return EMPTY;
   let chosen: { fixed: Rect | null; hung: Hung } = { fixed: null, hung: first };
   // Repeats filling out a ragged edge: hang it again within straight
@@ -232,7 +272,7 @@ export function buildSpiralWallLayout(options: GalleryWallOptions): RadialWallLa
     };
     const tryScale = (scale: number) => {
       const fixed = boundsAt(scale);
-      const hung = hangSpiral(quiet, fixed);
+      const hung = hangSpiral(quiet, fixed, null, false, false);
       if (hung && hung.repeats < chosen.hung.repeats) chosen = { fixed, hung };
       return hung !== null;
     };
@@ -253,8 +293,8 @@ export function buildSpiralWallLayout(options: GalleryWallOptions): RadialWallLa
       else low = middle;
     }
   }
-  if (trace) return hangSpiral(options, chosen.fixed)!.layout;
-  return chosen.hung.layout;
+  if (trace) return hangSpiral(options, chosen.fixed)?.layout ?? chosen.hung.layout;
+  return chosen.hung.finish?.() ?? chosen.hung.layout;
 }
 
 /**
@@ -276,6 +316,8 @@ export function buildSpiralWallWithin(
 
 interface Hung {
   layout: RadialWallLayout;
+  /** A trial hanging's layout with its loop joins hung (see hangSpiral's `joins`). */
+  finish?: () => RadialWallLayout;
   /** The wall's bounds (cells). */
   wall: Rect;
   heroes: Rect[];
@@ -298,6 +340,8 @@ function hangSpiral(
   fixed: Rect | null,
   within: { w: number; h: number } | null = null,
   whatFits = false,
+  /** Hang the loop's joins too (see tessellateJoin); trial hangings skip it. */
+  joins = true,
 ): Hung | null {
   const groups = options.groups.filter((group) => group.photos.length > 0);
   const photos = groups.flatMap((group) => group.photos);
@@ -334,6 +378,11 @@ function hangSpiral(
     const natural = w / framedCellAspect(photo, w * cell, gap);
     return Math.max(h / natural, natural / h);
   };
+  /** offShape for a frame's cells measured in wall px rather than grid cells. */
+  const offShapePx = (photo: PhotoQueryRecord, width: number, height: number) => {
+    const natural = width / framedCellAspect(photo, width, gap);
+    return Math.max(height / natural, natural / height);
+  };
   /** Whether a `w` × `h` frame is close enough to its photo's shape. */
   const fitsShape = (photo: PhotoQueryRecord, w: number, h: number) =>
     offShape(photo, w, h) <= maxOffShape + 1e-9;
@@ -361,6 +410,24 @@ function hangSpiral(
       usual =
         [...FAVORITE_WIDTHS, ...[...WIDTHS].reverse()].find((w) => capFor(w) >= heightFor(photo, w)) ?? CELLS_PER_COLUMN;
       favoriteUsuals.set(photo, usual);
+    }
+    return usual;
+  };
+  /** An ordinary photo's own usual width: its pick from USUAL_WIDTHS, narrower where the size cap needs. */
+  const ordinaryUsuals = new Map<PhotoQueryRecord, number>();
+  const ordinaryUsual = (photo: PhotoQueryRecord) => {
+    let usual = ordinaryUsuals.get(photo);
+    if (usual === undefined) {
+      let pick = stableUnitInterval('spiral-usual-width', photo.id);
+      usual = USUAL_WIDTHS[USUAL_WIDTHS.length - 1]![0];
+      for (const [width, share] of USUAL_WIDTHS) {
+        if ((pick -= share) < 0) {
+          usual = width;
+          break;
+        }
+      }
+      while (usual > Math.min(...WIDTHS) && capFor(usual) < heightFor(photo, usual)) usual -= 1;
+      ordinaryUsuals.set(photo, usual);
     }
     return usual;
   };
@@ -830,12 +897,12 @@ function hangSpiral(
             reject(placements);
             continue;
           }
-          const usual = photo.starred ? favoriteUsual(photo) : CELLS_PER_COLUMN;
+          const usual = photo.starred ? favoriteUsual(photo) : ordinaryUsual(photo);
           const fixedParts = {
             'out of order': repeat ? offset : offset * 6 + (photo.starred ? 0 : favoritesAhead * FAVORITE_WAIT),
             'size off the usual': LARGE_WIDTHS.includes(w)
               ? 0
-              : (Math.abs(w - usual) / CELLS_PER_COLUMN) * (photo.starred && w < usual ? FAVORITE_SMALLER : 12),
+              : (Math.abs(w - usual) / CELLS_PER_COLUMN) * (photo.starred && w < usual ? FAVORITE_SMALLER : OFF_USUAL),
             'not hung larger': large && !LARGE_WIDTHS.includes(w) ? NOT_HUNG_LARGER : 0,
             // How far rounding its height to the grid takes the frame off
             // its photo's shape (uneven mats).
@@ -922,235 +989,567 @@ function hangSpiral(
   if (photosLeft > 0 && !whatFits) return null;
   const left = new Set(queues.flatMap((queue, group) => queue.slice(heads[group]!).map((photo) => photo.id)));
   if (!cleaning) startCleanup();
-  fillPockets();
-  closeLeftoverGaps();
-  // Holes still boxed in by frames none of which can grow into them: a
-  // repeat beside one makes way, and the hole and its place are filled
-  // again together.
-  for (let round = 0; round < REFILL_ROUNDS; round += 1) {
-    for (const hole of bareHoles()) closeHole(hole);
-    let tookDown = 0;
-    for (const hole of bareHoles()) {
-      for (const f of near(hole, 1)) {
-        if (!f.repeat || f.gone) continue;
+  fillBareWall();
+  // The loop's joins, top/bottom then left/right, hung like the rest of
+  // the wall instead of meeting along a straight gap.
+  if (!within && joins) {
+    tessellateJoin('y');
+    tessellateJoin('x');
+  }
+
+  /** The cleanup: every bit of bare wall within the bounds filled, as tight as the photos allow. */
+  /**
+   * With `around`, only the bare wall touching it is worked on with the
+   * slow steps (a loop join being hung again: elsewhere the wall is as
+   * finished as it can be, and trying the same holes again finds nothing).
+   */
+  function fillBareWall(around?: Rect): void {
+    const touches = (rect: Rect) =>
+      !around ||
+      (rect.x < around.x + around.w && rect.x + rect.w > around.x && rect.y < around.y + around.h && rect.y + rect.h > around.y);
+    const holesHere = () => bareHoles().filter(touches);
+    const windowsHere = (span: number) => bareWindows(span).filter(touches);
+    fillPockets();
+    closeLeftoverGaps(around);
+    // Holes still boxed in by frames none of which can grow into them: a
+    // repeat beside one makes way, and the hole and its place are filled
+    // again together.
+    for (let round = 0; round < REFILL_ROUNDS; round += 1) {
+      for (const hole of holesHere()) closeHole(hole);
+      let tookDown = 0;
+      for (const hole of holesHere()) {
+        for (const f of near(hole, 1)) {
+          if (!f.repeat || f.gone || f.pinned) continue;
+          // Its use is free again, for a repeat to take.
+          uses.set(f.photo, (uses.get(f.photo) ?? 1) - 1);
+          f.gone = true;
+          f.w = 0;
+          f.h = 0;
+          tookDown += 1;
+        }
+      }
+      if (tookDown === 0) break;
+      fillPockets();
+      closeLeftoverGaps(around);
+    }
+    // Bare wall the shape limit leaves: backtrack, a window at a time along
+    // it, taking down the repeats in the window and tiling it again exactly;
+    // where that can't be done, the originals in the window too (in the
+    // smallest windows only: a larger one's search runs too long); a window
+    // that can't be tiled is tried again larger.
+    let originalsNodes = 0;
+    for (const span of within ? [] : RETILE_WINDOWS) {
+      let changed = false;
+      for (const window of windowsHere(span)) changed = retileHole(window, false) || changed;
+      if (span === RETILE_WINDOWS[0] && !around) {
+        // Then the originals too, where it's still bare: the biggest bare
+        // patches first, while the wall's budget for it lasts (not along a
+        // join: its originals have just been hung again there).
+        const still = windowsHere(span)
+          .map((window) => ({ window, bare: bareCellsIn(window) }))
+          .filter(({ bare }) => bare >= FILLER_WIDTH * FILLER_HEIGHT)
+          .sort((a, b) => b.bare - a.bare);
+        for (const { window } of still) {
+          if (originalsNodes >= RETILE_ORIGINALS_TOTAL) break;
+          changed = retileHole(window, true, (spent) => (originalsNodes += spent)) || changed;
+        }
+      }
+      if (holesHere().length === 0) break;
+      if (!changed && span === RETILE_WINDOWS[RETILE_WINDOWS.length - 1]) break;
+    }
+    // Last, holes too small for any frame the usual size take a small repeat.
+    if (FILLER_WIDTH < SNAP) {
+      fillPockets(FILLER_WIDTH, FILLER_HEIGHT);
+      closeLeftoverGaps(around);
+    }
+  }
+
+  /**
+   * Hangs the wall's join along `axis` (y: where its bottom meets its top
+   * on the loop) like any other part of it (Michael, 2026-11-23: "on the
+   * edge it's pure seam. the genned wall should be tesselated ish"). The
+   * wall is turned over by half its size, so the join runs across its
+   * middle; the repeats along it are taken down and the bare band filled
+   * like any other, frames staggered across it with the usual gap; then
+   * the wall is turned back. A frame crossing the join hangs over the
+   * edge, and shows on the far side through the loop.
+   */
+  function tessellateJoin(axis: 'x' | 'y'): void {
+    const wall = bounds!;
+    const origin = axis === 'x' ? wall.x : wall.y;
+    const size = axis === 'x' ? wall.w : wall.h;
+    if (size < 4 * JOIN_BAND) return;
+    const half = Math.floor(size / 2);
+    const turn = (by: number) => {
+      for (const f of frames) {
+        if (f.gone) continue;
+        const at = axis === 'x' ? f.x : f.y;
+        const moved = ((((at - origin + by) % size) + size) % size) + origin;
+        if (axis === 'x') f.x = moved;
+        else f.y = moved;
+      }
+    };
+    turn(half);
+    const pins = pinWraps();
+    const join = origin + half;
+    // The repeats near the join come down, and so do the originals along
+    // it, to hang again near where they were.
+    const again: Frame[] = [];
+    const before = frames.length;
+    const takenDown: Array<{ frame: Frame; rect: Rect }> = [];
+    for (const f of frames) {
+      if (f.gone || f.hero || f.pinned) continue;
+      const at = axis === 'x' ? f.x : f.y;
+      const length = axis === 'x' ? f.w : f.h;
+      const near = f.repeat ? at < join + JOIN_BAND && at + length > join - JOIN_BAND : at <= join && at + length >= join;
+      if (!near) continue;
+      if (!f.repeat) again.push({ ...f });
+      takenDown.push({ frame: f, rect: { x: f.x, y: f.y, w: f.w, h: f.h } });
+      uses.set(f.photo, (uses.get(f.photo) ?? 1) - 1);
+      f.gone = true;
+      f.w = 0;
+      f.h = 0;
+    }
+    reindex();
+    again.sort((a, b) => b.w * b.h - a.w * a.h);
+    const placedAll = again.every((original) => hangNearJoin(original, axis, join));
+    // The band the join is hung in, with room for frames reaching out of it.
+    const reach = JOIN_BAND + 2 * CELLS_PER_COLUMN;
+    const band: Rect =
+      axis === 'y'
+        ? { x: wall.x, y: join - reach, w: wall.w, h: 2 * reach }
+        : { x: join - reach, y: wall.y, w: 2 * reach, h: wall.h };
+    if (placedAll) {
+      fillBareWall(band);
+      let broke = false;
+      for (let round = 0; round < JOIN_BREAK_ROUNDS && breakJoinLine(axis, join); round += 1) broke = true;
+      if (broke) fillBareWall(band);
+    } else {
+      // An original found nowhere to hang: every photo hangs, so the join
+      // stays as it was.
+      for (let at = before; at < frames.length; at += 1) {
+        const f = frames[at]!;
+        if (f.pinned || f.gone) continue;
+        uses.set(f.photo, (uses.get(f.photo) ?? 1) - 1);
         f.gone = true;
         f.w = 0;
         f.h = 0;
-        tookDown += 1;
       }
-    }
-    if (tookDown === 0) break;
-    fillPockets();
-    closeLeftoverGaps();
-  }
-  // Bare wall the shape limit leaves: backtrack, a window at a time along
-  // it, taking down the repeats in the window and tiling it again exactly;
-  // where that can't be done, the originals in the window too (in the
-  // smallest windows only: a larger one's search runs too long); a window
-  // that can't be tiled is tried again larger.
-  let originalsNodes = 0;
-  for (const span of within ? [] : RETILE_WINDOWS) {
-    let changed = false;
-    for (const window of bareWindows(span)) changed = retileHole(window, false) || changed;
-    if (span === RETILE_WINDOWS[0]) {
-      // Then the originals too, where it's still bare: the biggest bare
-      // patches first, while the wall's budget for it lasts.
-      const still = bareWindows(span)
-        .map((window) => ({ window, bare: bareCellsIn(window) }))
-        .filter(({ bare }) => bare >= FILLER_WIDTH * FILLER_HEIGHT)
-        .sort((a, b) => b.bare - a.bare);
-      for (const { window } of still) {
-        if (originalsNodes >= RETILE_ORIGINALS_TOTAL) break;
-        changed = retileHole(window, true, (spent) => (originalsNodes += spent)) || changed;
+      for (const { frame, rect } of takenDown) {
+        Object.assign(frame, rect);
+        frame.gone = false;
+        uses.set(frame.photo, (uses.get(frame.photo) ?? 0) + 1);
       }
+      reindex();
     }
-    if (bareHoles().length === 0) break;
-    if (!changed && span === RETILE_WINDOWS[RETILE_WINDOWS.length - 1]) break;
+    for (const pin of pins.parts) {
+      pin.gone = true;
+      pin.w = 0;
+      pin.h = 0;
+    }
+    for (const owner of pins.owners) owner.pinned = false;
+    turn(-half);
+    reindex();
   }
-  // Last, holes too small for any frame the usual size take a small repeat.
-  if (FILLER_WIDTH < SNAP) {
-    fillPockets(FILLER_WIDTH, FILLER_HEIGHT);
-    closeLeftoverGaps();
-  }
-  frames = frames.filter((frame) => !frame.gone);
 
-  const wall = bounds!;
-  const worldWidth = wall.w * cell;
-  const contentHeight = wall.h * cell;
-  const featuredPhotoIds = new Set<string>();
   /**
-   * A featured tile within its cells (wall px): exactly its size the way
-   * the screen limits it (centered), and the cells' full size the other
-   * way (its mat takes up the difference).
+   * Where the join still runs straight for long (no frame across it), the
+   * repeats beside it there come down and one repeat hangs across it,
+   * at the middle of each such stretch. Whether any did.
    */
-  function heroTileIn(cells: Rect, size: { width: number; height: number }, hero: Frame): Rect {
-    const heightLimited = options.heroBox !== undefined && size.height >= options.heroBox.height - 0.5;
-    const w = heightLimited ? cells.w : size.width;
-    const h = heightLimited ? size.height : cells.h;
-    // Flush against the side where frames run past its corners (they can't
-    // reach across to it); frames on the other side reach across instead.
-    const runsPast = (side: 'left' | 'right' | 'top' | 'bottom') =>
-      frames.reduce((sum, f) => {
-        if (f.hero || f.gone) return sum;
-        const touches =
-          side === 'top'
-            ? f.y + f.h === hero.y
-            : side === 'bottom'
-              ? f.y === hero.y + hero.h
-              : side === 'left'
-                ? f.x + f.w === hero.x
-                : f.x === hero.x + hero.w;
-        const [a0, a1, b0, b1] =
-          side === 'top' || side === 'bottom' ? [f.x, f.x + f.w, hero.x, hero.x + hero.w] : [f.y, f.y + f.h, hero.y, hero.y + hero.h];
-        const overlap = Math.min(a1, b1) - Math.max(a0, b0);
-        return touches && overlap > 0 && (a0 < b0 || a1 > b1) ? sum + overlap : sum;
-      }, 0);
-    const x = runsPast('left') >= runsPast('right') ? cells.x : cells.x + cells.w - w;
-    const y = runsPast('top') >= runsPast('bottom') ? cells.y : cells.y + cells.h - h;
-    return { x, y, w, h };
+  function breakJoinLine(axis: 'x' | 'y', join: number): boolean {
+    const wall = bounds!;
+    const from = axis === 'y' ? wall.x : wall.y;
+    const to = from + (axis === 'y' ? wall.w : wall.h);
+    // Cells along the join some frame hangs across.
+    const crossed = new Uint8Array(to - from);
+    for (const f of frames) {
+      if (f.gone) continue;
+      const [a0, a1, b0, b1] = axis === 'y' ? [f.y, f.y + f.h, f.x, f.x + f.w] : [f.x, f.x + f.w, f.y, f.y + f.h];
+      if (a0 < join && a1 > join) crossed.fill(1, Math.max(0, b0 - from), Math.min(to - from, b1 - from));
+    }
+    let changed = false;
+    for (let at = 0; at < crossed.length; ) {
+      if (crossed[at]) {
+        at += 1;
+        continue;
+      }
+      let end = at;
+      while (end < crossed.length && !crossed[end]) end += 1;
+      if (end - at > JOIN_MAX_STRAIGHT) {
+        const middle = from + Math.floor((at + end) / 2);
+        changed = hangAcrossJoin(axis, join, middle) || changed;
+      }
+      at = end;
+    }
+    return changed;
   }
-  // Each featured photo's cells and its exact tile within them (wall px).
-  const heroTiles = frames
-    .filter((frame) => frame.hero)
-    .map((frame) => {
-      const cellRect = { x: (frame.x - wall.x) * cell, y: (frame.y - wall.y) * cell, w: frame.w * cell, h: frame.h * cell };
-      return { frame, cell: cellRect, tile: heroTileIn(cellRect, frame.size!, frame) };
-    });
-  const tiles: PackedTile[] = frames.map((frame) => {
-    let { x, y, w: width, h: height } = { x: frame.x - wall.x, y: frame.y - wall.y, w: frame.w, h: frame.h };
-    x *= cell;
-    y *= cell;
-    width *= cell;
-    height *= cell;
-    if (frame.hero) {
-      featuredPhotoIds.add(frame.photo.id);
-      ({ x, y, w: width, h: height } = heroTiles.find((hero) => hero.frame === frame)!.tile);
-    } else {
-      // Frames against a featured photo reach across the margin its exact
-      // size leaves in its cells (under a cell), to meet it, but only an
-      // edge the featured photo covers end to end: anything else along it
-      // would come closer than the gap.
-      for (const hero of heroTiles) {
-        const within = (a0: number, a1: number, b0: number, b1: number) => a0 >= b0 && a1 <= b1;
-        if (within(y, y + height, hero.cell.y, hero.cell.y + hero.cell.h)) {
-          if (x === hero.cell.x + hero.cell.w) {
-            width += x - (hero.tile.x + hero.tile.w);
-            x = hero.tile.x + hero.tile.w;
-          } else if (x + width === hero.cell.x) width = hero.tile.x - x;
-        }
-        if (within(x, x + width, hero.cell.x, hero.cell.x + hero.cell.w)) {
-          if (y === hero.cell.y + hero.cell.h) {
-            height += y - (hero.tile.y + hero.tile.h);
-            y = hero.tile.y + hero.tile.h;
-          } else if (y + height === hero.cell.y) height = hero.tile.y - y;
+
+  /** A repeat hung across the join at `middle` (along it), the frames around it there taken down first. */
+  function hangAcrossJoin(axis: 'x' | 'y', join: number, middle: number): boolean {
+    const reach = CELLS_PER_COLUMN;
+    const area: Rect =
+      axis === 'y'
+        ? { x: middle - reach, y: join - JOIN_BAND, w: 2 * reach, h: 2 * JOIN_BAND }
+        : { x: join - JOIN_BAND, y: middle - reach, w: 2 * JOIN_BAND, h: 2 * reach };
+    const down: Array<{ frame: Frame; rect: Rect }> = [];
+    const before = frames.length;
+    for (const f of near(area)) {
+      if (f.pinned || f.hero || f.gone) continue;
+      down.push({ frame: f, rect: { x: f.x, y: f.y, w: f.w, h: f.h } });
+      uses.set(f.photo, (uses.get(f.photo) ?? 1) - 1);
+      f.gone = true;
+      f.w = 0;
+      f.h = 0;
+    }
+    if (down.length === 0) return false;
+    reindex();
+    const { group } = ownerOf(axis === 'y' ? middle : join, axis === 'y' ? join : middle);
+    let best: { rect: Rect; photo: PhotoQueryRecord; score: number } | null = null;
+    for (const photo of repeatChoices(Math.max(0, group), POCKET_LOOKAHEAD)) {
+      for (const w of WIDTHS) {
+        const natural = w / framedCellAspect(photo, w * cell, gap);
+        for (let h = Math.max(MIN_HEIGHT, Math.ceil(natural / maxOffShape)); h <= Math.min(capFor(w), Math.floor(natural * maxOffShape)); h += 1) {
+          if (!fitsShape(photo, w, h)) continue;
+          const [along, across] = axis === 'y' ? [w, h] : [h, w];
+          for (let a = middle - along + 1; a <= middle; a += 1) {
+            for (let b = join - across + 1; b < join; b += 1) {
+              const rect = axis === 'y' ? { x: a, y: b, w, h } : { x: b, y: a, w, h };
+              if (!free(rect) || overhangsFeatured(rect)) continue;
+              const score = holePenalty(rect) + offShape(photo, w, h) * 100 + Math.abs(b + across / 2 - join) * 4;
+              if (!best || score < best.score) best = { rect, photo, score };
+            }
+          }
         }
       }
     }
-    return {
-      photoId: frame.photo.id,
-      x,
-      y,
-      width,
-      height,
-      sourceWidth: frame.photo.width,
-      sourceHeight: frame.photo.height,
-      lane: Math.floor(x / options.columnWidth),
-      mosaic: 0,
-      ...(frame.repeat ? { duplicate: true } : {}),
-    };
-  });
-  // A hard rule: no two frames closer than the gap (their cells never
-  // overlap). A frame that reached toward a featured photo and would
-  // breaks it goes back to its own cells.
-  const column = options.columnWidth;
-  const byColumn = new Map<number, number[]>();
-  tiles.forEach((tile, i) => {
-    for (let c = Math.floor(tile.x / column); c <= Math.floor((tile.x + tile.width) / column); c += 1) {
-      const list = byColumn.get(c);
-      if (list) list.push(i);
-      else byColumn.set(c, [i]);
+    const found = best as { rect: Rect; photo: PhotoQueryRecord } | null;
+    if (found) {
+      const owner = ownerOf(found.rect.x + found.rect.w / 2, found.rect.y + found.rect.h / 2).group;
+      hang({ ...found.rect, group: owner >= 0 ? owner : Math.max(0, group), photo: found.photo, repeat: true, large: false, hero: false }, 'join');
+      // The originals that came down hang again near where they were.
+      const originals = down.filter(({ frame }) => !frame.repeat).map(({ frame, rect }) => ({ ...frame, ...rect }));
+      originals.sort((a, b) => b.w * b.h - a.w * a.h);
+      if (originals.every((original) => hangNearJoin(original, axis, join))) return true;
     }
-  });
-  frames.forEach((frame, i) => {
-    const tile = tiles[i]!;
-    const own = { x: (frame.x - wall.x) * cell, y: (frame.y - wall.y) * cell, width: frame.w * cell, height: frame.h * cell };
-    if (frame.hero || (tile.x === own.x && tile.y === own.y && tile.width === own.width && tile.height === own.height)) return;
-    let clash = false;
-    for (let c = Math.floor(tile.x / column); c <= Math.floor((tile.x + tile.width) / column) && !clash; c += 1) {
-      for (const j of byColumn.get(c) ?? []) {
-        if (j === i) continue;
-        const t = tiles[j]!;
-        if (t.x < tile.x + tile.width - 0.01 && t.x + t.width > tile.x + 0.01 && t.y < tile.y + tile.height - 0.01 && t.y + t.height > tile.y + 0.01) {
-          clash = true;
-          break;
-        }
-      }
+    // Nothing fits across it here (or an original found nowhere to go):
+    // the join stays as it was here.
+    for (let at = before; at < frames.length; at += 1) {
+      const f = frames[at]!;
+      if (f.gone) continue;
+      uses.set(f.photo, (uses.get(f.photo) ?? 1) - 1);
+      f.gone = true;
+      f.w = 0;
+      f.h = 0;
     }
-    if (clash) Object.assign(tile, own);
-  });
-
-  // A frame beside a gap too small to fill moves to the middle of its
-  // space, up and down and side to side, so one gap becomes two half the
-  // size. It only moves into empty wall, so frames stay at least the gap
-  // apart.
-  centerInGaps(tiles, frames, worldWidth, contentHeight, options.columnWidth);
-
-  // Each album's center: its featured photo, else the middle of its frames.
-  const groupCenters = new Map<string, { x: number; y: number }>();
-  groups.forEach((group, g) => {
-    const own = frames.filter((frame) => frame.group === g && !frame.repeat);
-    const hero = own.find((frame) => frame.hero);
-    const of = hero ? [hero] : own;
-    if (of.length === 0) return;
-    groupCenters.set(group.key, {
-      x: (of.reduce((sum, f) => sum + f.x + f.w / 2, 0) / of.length - wall.x) * cell,
-      y: (of.reduce((sum, f) => sum + f.y + f.h / 2, 0) / of.length - wall.y) * cell,
-    });
-  });
-
-  if (options.trace) {
-    const dx = -wall.x * cell;
-    const dy = -wall.y * cell;
-    options.trace({ type: 'wall', width: worldWidth, height: contentHeight, columnWidth: options.columnWidth, gap });
-    for (const event of traced) {
-      if (event.type === 'hang') options.trace({ ...event, x: event.x + dx, y: event.y + dy });
-      else if (event.type === 'decision') {
-        options.trace({
-          ...event,
-          stretch: { ...event.stretch, x: event.stretch.x + dx, y: event.stretch.y + dy },
-          options: event.options.map((option) => ({ ...option, x: option.x + dx, y: option.y + dy })),
-        });
-      } else options.trace(event);
+    for (const { frame, rect } of down) {
+      Object.assign(frame, rect);
+      frame.gone = false;
+      uses.set(frame.photo, (uses.get(frame.photo) ?? 0) + 1);
     }
-    for (const frame of frames) {
-      if (!frame.hero) continue;
-      options.trace({
-        type: 'featured',
-        x: (frame.x - wall.x) * cell,
-        y: (frame.y - wall.y) * cell,
-        width: frame.w * cell,
-        height: frame.h * cell,
-        photoId: frame.photo.id,
-      });
-    }
+    reindex();
+    return false;
   }
 
+  /**
+   * An original taken down along a join hung again close to where it was,
+   * at one of its usual sizes: preferably across the join, so the line
+   * breaks, and where it leaves no gap a frame can't fill and runs on no
+   * gap between frames for long.
+   */
+  function hangNearJoin(original: Frame, axis: 'x' | 'y', join: number): boolean {
+    const choices = widthsFor(original.photo, WIDTH_CHOICES[(hangsLarge.has(original.photo.id) ? 2 : 0) + (original.photo.starred ? 1 : 0)]!);
+    const sizes: Array<{ w: number; h: number }> = [{ w: original.w, h: original.h }];
+    for (const w of choices) {
+      const natural = w / framedCellAspect(original.photo, w * cell, gap);
+      for (let h = Math.max(MIN_HEIGHT, Math.ceil(natural / maxOffShape - 1e-9)); h <= Math.min(capFor(w), Math.floor(natural * maxOffShape + 1e-9)); h += 1) {
+        if (fitsShape(original.photo, w, h) && !(w === original.w && h === original.h)) sizes.push({ w, h });
+      }
+    }
+    const cx = original.x + original.w / 2;
+    const cy = original.y + original.h / 2;
+    let best: { rect: Rect; score: number } | null = null;
+    const wall = bounds!;
+    // Nearby first; the whole wall only if nothing near is free.
+    for (const reach of [JOIN_BAND, 3 * JOIN_BAND, Math.max(wall.w, wall.h)]) {
+      for (const { w, h } of sizes) {
+        const yFrom = Math.max(wall.y, Math.round(cy - h / 2) - reach);
+        const xFrom = Math.max(wall.x, Math.round(cx - w / 2) - reach);
+        for (let y = yFrom; y <= Math.min(wall.y + wall.h - h, Math.round(cy - h / 2) + reach); y += 1) {
+          for (let x = xFrom; x <= Math.min(wall.x + wall.w - w, Math.round(cx - w / 2) + reach); x += 1) {
+            const rect = { x, y, w, h };
+            if (!free(rect) || overhangsFeatured(rect)) continue;
+            const across = axis === 'y' ? y < join && y + h > join : x < join && x + w > join;
+            const seam = seamPenalty(rect);
+            const score =
+              holePenalty(rect) +
+              seam.vertical +
+              seam.horizontal +
+              Math.hypot(x + w / 2 - cx, y + h / 2 - cy) * JOIN_MOVE_COST +
+              (across ? 0 : JOIN_NOT_ACROSS) +
+              (w === original.w && h === original.h ? 0 : JOIN_RESIZE_COST);
+            if (!best || score < best.score) best = { rect, score };
+          }
+        }
+      }
+      if (best) break;
+    }
+    const found = (best as { rect: Rect } | null)?.rect;
+    if (!found) return false;
+    hang({ ...found, group: original.group, photo: original.photo, repeat: false, large: LARGE_WIDTHS.includes(found.w), hero: false }, 'join');
+    return true;
+  }
+
+  /**
+   * Pins (see Frame) where frames cross the wall's right or bottom edge, on
+   * the far side. The frames crossing are pinned too, so neither they nor
+   * the parts standing in for them change while the join is hung.
+   */
+  function pinWraps(): { parts: Frame[]; owners: Frame[] } {
+    const wall = bounds!;
+    const right = wall.x + wall.w;
+    const bottom = wall.y + wall.h;
+    const pins: Frame[] = [];
+    const owners: Frame[] = [];
+    for (const f of [...frames]) {
+      if (f.gone || f.pinned) continue;
+      const overX = f.x + f.w - right;
+      const overY = f.y + f.h - bottom;
+      if (overX > 0 || overY > 0) owners.push(f);
+      const parts: Rect[] = [];
+      if (overX > 0) parts.push({ x: wall.x, y: f.y, w: overX, h: f.h });
+      if (overY > 0) parts.push({ x: f.x, y: wall.y, w: f.w, h: overY });
+      if (overX > 0 && overY > 0) parts.push({ x: wall.x, y: wall.y, w: overX, h: overY });
+      for (const part of parts) {
+        const pin: Frame = { ...part, id: frames.length, group: f.group, photo: f.photo, repeat: false, large: false, hero: false, pinned: true };
+        frames.push(pin);
+        pins.push(pin);
+      }
+    }
+    for (const owner of owners) owner.pinned = true;
+    return { parts: pins, owners };
+  }
+
+  /** The spatial index and gap lines built again from the frames as they stand. */
+  function reindex(): void {
+    buckets.clear();
+    verticalLines.clear();
+    horizontalLines.clear();
+    frames.forEach((f, at) => {
+      if (f.gone) return;
+      index(f, at);
+      addLine(verticalLines, f.x, f.y, f.y + f.h);
+      addLine(verticalLines, f.x + f.w, f.y, f.y + f.h);
+      addLine(horizontalLines, f.y, f.x, f.x + f.w);
+      addLine(horizontalLines, f.y + f.h, f.x, f.x + f.w);
+    });
+  }
+  if (joins || within) return result();
+  // A trial hanging: the loop's joins are hung later, if it's the one kept.
   return {
-    layout: {
-      rows: buildPackedRows(tiles, contentHeight, options.maxRowHeight),
-      contentHeight,
-      packedPhotoCount: photos.length,
-      worldWidth,
-      groupCenters,
-      featuredPhotoIds,
+    ...result(),
+    finish: () => {
+      tessellateJoin('y');
+      tessellateJoin('x');
+      return result().layout;
     },
-    wall,
-    heroes: frames.filter((frame) => frame.hero),
-    originals: frames.filter((frame) => !frame.repeat).length,
-    left,
-    repeats: frames.filter((frame) => frame.repeat).length,
-    used: frames.reduce((sum, frame) => sum + (frame.repeat ? 0 : frame.w * frame.h), 0),
   };
+
+  /** The wall as hung so far, in wall px. */
+  function result(): Hung {
+    frames = frames.filter((frame) => !frame.gone);
+
+    const wall = bounds!;
+    const worldWidth = wall.w * cell;
+    const contentHeight = wall.h * cell;
+    const featuredPhotoIds = new Set<string>();
+    /**
+     * A featured tile within its cells (wall px): exactly its size the way
+     * the screen limits it (centered), and the cells' full size the other
+     * way (its mat takes up the difference).
+     */
+    function heroTileIn(cells: Rect, size: { width: number; height: number }, hero: Frame): Rect {
+      const heightLimited = options.heroBox !== undefined && size.height >= options.heroBox.height - 0.5;
+      const w = heightLimited ? cells.w : size.width;
+      const h = heightLimited ? size.height : cells.h;
+      // Flush against the side where frames run past its corners (they can't
+      // reach across to it); frames on the other side reach across instead.
+      const runsPast = (side: 'left' | 'right' | 'top' | 'bottom') =>
+        frames.reduce((sum, f) => {
+          if (f.hero || f.gone) return sum;
+          const touches =
+            side === 'top'
+              ? f.y + f.h === hero.y
+              : side === 'bottom'
+                ? f.y === hero.y + hero.h
+                : side === 'left'
+                  ? f.x + f.w === hero.x
+                  : f.x === hero.x + hero.w;
+          const [a0, a1, b0, b1] =
+            side === 'top' || side === 'bottom' ? [f.x, f.x + f.w, hero.x, hero.x + hero.w] : [f.y, f.y + f.h, hero.y, hero.y + hero.h];
+          const overlap = Math.min(a1, b1) - Math.max(a0, b0);
+          return touches && overlap > 0 && (a0 < b0 || a1 > b1) ? sum + overlap : sum;
+        }, 0);
+      const x = runsPast('left') >= runsPast('right') ? cells.x : cells.x + cells.w - w;
+      const y = runsPast('top') >= runsPast('bottom') ? cells.y : cells.y + cells.h - h;
+      return { x, y, w, h };
+    }
+    // Each featured photo's cells and its exact tile within them (wall px).
+    const heroTiles = frames
+      .filter((frame) => frame.hero)
+      .map((frame) => {
+        const cellRect = { x: (frame.x - wall.x) * cell, y: (frame.y - wall.y) * cell, w: frame.w * cell, h: frame.h * cell };
+        return { frame, cell: cellRect, tile: heroTileIn(cellRect, frame.size!, frame) };
+      });
+    const tiles: PackedTile[] = frames.map((frame) => {
+      let { x, y, w: width, h: height } = { x: frame.x - wall.x, y: frame.y - wall.y, w: frame.w, h: frame.h };
+      x *= cell;
+      y *= cell;
+      width *= cell;
+      height *= cell;
+      if (frame.hero) {
+        featuredPhotoIds.add(frame.photo.id);
+        ({ x, y, w: width, h: height } = heroTiles.find((hero) => hero.frame === frame)!.tile);
+      } else {
+        // Frames against a featured photo reach across the margin its exact
+        // size leaves in its cells (under a cell), to meet it, but only an
+        // edge the featured photo covers end to end: anything else along it
+        // would come closer than the gap. A frame that reaching would take
+        // past the shape limit (a narrow one) slides across instead.
+        const keepsShape = (w: number, h: number) =>
+          offShapePx(frame.photo, w, h) <= maxOffShape + 1e-9;
+        for (const hero of heroTiles) {
+          const within = (a0: number, a1: number, b0: number, b1: number) => a0 >= b0 && a1 <= b1;
+          if (within(y, y + height, hero.cell.y, hero.cell.y + hero.cell.h)) {
+            if (x === hero.cell.x + hero.cell.w) {
+              const reach = x - (hero.tile.x + hero.tile.w);
+              if (keepsShape(width + reach, height)) width += reach;
+              x -= reach;
+            } else if (x + width === hero.cell.x) {
+              const reach = hero.tile.x - x - width;
+              if (keepsShape(width + reach, height)) width += reach;
+              else x += reach;
+            }
+          }
+          if (within(x, x + width, hero.cell.x, hero.cell.x + hero.cell.w)) {
+            if (y === hero.cell.y + hero.cell.h) {
+              const reach = y - (hero.tile.y + hero.tile.h);
+              if (keepsShape(width, height + reach)) height += reach;
+              y -= reach;
+            } else if (y + height === hero.cell.y) {
+              const reach = hero.tile.y - y - height;
+              if (keepsShape(width, height + reach)) height += reach;
+              else y += reach;
+            }
+          }
+        }
+      }
+      return {
+        photoId: frame.photo.id,
+        x,
+        y,
+        width,
+        height,
+        sourceWidth: frame.photo.width,
+        sourceHeight: frame.photo.height,
+        lane: Math.floor(x / options.columnWidth),
+        mosaic: 0,
+        ...(frame.repeat ? { duplicate: true } : {}),
+      };
+    });
+    // A hard rule: no two frames closer than the gap (their cells never
+    // overlap). A frame that reached toward a featured photo and would
+    // breaks it goes back to its own cells.
+    const column = options.columnWidth;
+    const byColumn = new Map<number, number[]>();
+    tiles.forEach((tile, i) => {
+      for (let c = Math.floor(tile.x / column); c <= Math.floor((tile.x + tile.width) / column); c += 1) {
+        const list = byColumn.get(c);
+        if (list) list.push(i);
+        else byColumn.set(c, [i]);
+      }
+    });
+    frames.forEach((frame, i) => {
+      const tile = tiles[i]!;
+      const own = { x: (frame.x - wall.x) * cell, y: (frame.y - wall.y) * cell, width: frame.w * cell, height: frame.h * cell };
+      if (frame.hero || (tile.x === own.x && tile.y === own.y && tile.width === own.width && tile.height === own.height)) return;
+      let clash = false;
+      for (let c = Math.floor(tile.x / column); c <= Math.floor((tile.x + tile.width) / column) && !clash; c += 1) {
+        for (const j of byColumn.get(c) ?? []) {
+          if (j === i) continue;
+          const t = tiles[j]!;
+          if (t.x < tile.x + tile.width - 0.01 && t.x + t.width > tile.x + 0.01 && t.y < tile.y + tile.height - 0.01 && t.y + t.height > tile.y + 0.01) {
+            clash = true;
+            break;
+          }
+        }
+      }
+      if (clash) Object.assign(tile, own);
+    });
+
+    // A frame beside a gap too small to fill moves to the middle of its
+    // space, up and down and side to side, so one gap becomes two half the
+    // size. It only moves into empty wall, so frames stay at least the gap
+    // apart.
+    centerInGaps(tiles, frames, worldWidth, contentHeight, options.columnWidth);
+
+    // Each album's center: its featured photo, else the middle of its frames.
+    const groupCenters = new Map<string, { x: number; y: number }>();
+    groups.forEach((group, g) => {
+      const own = frames.filter((frame) => frame.group === g && !frame.repeat);
+      const hero = own.find((frame) => frame.hero);
+      const of = hero ? [hero] : own;
+      if (of.length === 0) return;
+      groupCenters.set(group.key, {
+        x: (of.reduce((sum, f) => sum + f.x + f.w / 2, 0) / of.length - wall.x) * cell,
+        y: (of.reduce((sum, f) => sum + f.y + f.h / 2, 0) / of.length - wall.y) * cell,
+      });
+    });
+
+    if (options.trace) {
+      const dx = -wall.x * cell;
+      const dy = -wall.y * cell;
+      options.trace({ type: 'wall', width: worldWidth, height: contentHeight, columnWidth: options.columnWidth, gap });
+      for (const event of traced) {
+        if (event.type === 'hang') options.trace({ ...event, x: event.x + dx, y: event.y + dy });
+        else if (event.type === 'decision') {
+          options.trace({
+            ...event,
+            stretch: { ...event.stretch, x: event.stretch.x + dx, y: event.stretch.y + dy },
+            options: event.options.map((option) => ({ ...option, x: option.x + dx, y: option.y + dy })),
+          });
+        } else options.trace(event);
+      }
+      for (const frame of frames) {
+        if (!frame.hero) continue;
+        options.trace({
+          type: 'featured',
+          x: (frame.x - wall.x) * cell,
+          y: (frame.y - wall.y) * cell,
+          width: frame.w * cell,
+          height: frame.h * cell,
+          photoId: frame.photo.id,
+        });
+      }
+    }
+
+    return {
+      layout: {
+        rows: buildPackedRows(tiles, contentHeight, options.maxRowHeight),
+        contentHeight,
+        packedPhotoCount: photos.length,
+        worldWidth,
+        groupCenters,
+        featuredPhotoIds,
+      },
+      wall,
+      heroes: frames.filter((frame) => frame.hero),
+      originals: frames.filter((frame) => !frame.repeat).length,
+      left,
+      repeats: frames.filter((frame) => frame.repeat).length,
+      used: frames.reduce((sum, frame) => sum + (frame.repeat ? 0 : frame.w * frame.h), 0),
+    };
+  }
 
   /**
    * Every photo has hung: fix the wall's bounds to what the albums grew
@@ -1360,7 +1759,7 @@ function hangSpiral(
       }
       return false;
     };
-    const around = inWindow.filter((f) => f.repeat || (moveOriginals && bordersBare(f)));
+    const around = inWindow.filter((f) => !f.pinned && (f.repeat || (moveOriginals && bordersBare(f))));
     if (moveOriginals && !around.some((f) => !f.repeat)) return false;
     const budget = moveOriginals ? RETILE_ORIGINALS_BUDGET : RETILE_BUDGET;
     const cols = x1 - x0;
@@ -1415,8 +1814,13 @@ function hangSpiral(
      * close enough: looking only at photos near that shape, and among those
      * about as close, the one earliest in the album's repeat order.
      */
-    const photoFor = (w: number, h: number): PhotoQueryRecord | null => {
-      if (h > capFor(w)) return null;
+    // The photos close enough to each frame size's shape, best fit first:
+    // worked out once per size, since only which may still show changes.
+    const ranked = new Map<number, PhotoQueryRecord[]>();
+    const rankedFor = (w: number, h: number): PhotoQueryRecord[] => {
+      const key = w * 4096 + h;
+      let list = ranked.get(key);
+      if (list) return list;
       const target = w / h;
       let lo = 0;
       let hi = byShape.length;
@@ -1425,18 +1829,23 @@ function hangSpiral(
         if (byShape[mid]!.shape < target) lo = mid + 1;
         else hi = mid;
       }
-      let best: { photo: PhotoQueryRecord; score: number } | null = null;
+      const fits: Array<{ photo: PhotoQueryRecord; score: number }> = [];
       const consider = (i: number) => {
         const entry = byShape[i]!;
-        if (!canShow(entry.photo)) return;
         const off = offShape(entry.photo, w, h);
         if (off > maxOffShape + 1e-9) return;
-        const score = off + entry.rank * 0.0005;
-        if (!best || score < best.score) best = { photo: entry.photo, score };
+        fits.push({ photo: entry.photo, score: off + entry.rank * 0.0005 });
       };
       for (let i = lo; i < byShape.length && byShape[i]!.shape <= target * maxOffShape * 1.05; i += 1) consider(i);
       for (let i = lo - 1; i >= 0 && byShape[i]!.shape >= target / (maxOffShape * 1.05); i -= 1) consider(i);
-      return (best as { photo: PhotoQueryRecord } | null)?.photo ?? null;
+      list = fits.sort((a, b) => a.score - b.score).map((fit) => fit.photo);
+      ranked.set(key, list);
+      return list;
+    };
+    const photoFor = (w: number, h: number): PhotoQueryRecord | null => {
+      if (h > capFor(w)) return null;
+      for (const photo of rankedFor(w, h)) if (canShow(photo)) return photo;
+      return null;
     };
     const widths = [...WIDTHS].reverse().concat(FILLER_WIDTH < SNAP ? [FILLER_WIDTH] : []);
     // The originals that came down, each to hang again once at one of its
@@ -1565,7 +1974,7 @@ function hangSpiral(
   function closeHole(hole: Rect): void {
     let best: { frame: Frame; to: Rect; gain: number } | null = null;
     for (const frame of near(hole, 1)) {
-      if (frame.hero || frame.gone) continue;
+      if (frame.hero || frame.gone || frame.pinned) continue;
       for (const side of ['right', 'left', 'bottom', 'top'] as const) {
         const across = side === 'left' || side === 'right';
         // Only a side that faces the hole.
@@ -1764,9 +2173,13 @@ function hangSpiral(
   }
 
   /** Frames grow their mats across any gap beside them still too narrow for a frame. */
-  function closeLeftoverGaps(): void {
+  /** With `around`, only frames touching it (see fillBareWall). */
+  function closeLeftoverGaps(around?: Rect): void {
+    const away = (frame: Rect) =>
+      around !== undefined &&
+      !(frame.x < around.x + around.w && frame.x + frame.w > around.x && frame.y < around.y + around.h && frame.y + frame.h > around.y);
     frames.forEach((frame, at) => {
-      if (frame.hero || frame.gone) return;
+      if (frame.hero || frame.gone || frame.pinned || away(frame)) return;
       const natural = heightFor(frame.photo, frame.w);
       const grown = closeGaps(frame, frame.w, Math.max(natural, frame.h));
       if (grown.x === frame.x && grown.y === frame.y && grown.w === frame.w && grown.h === frame.h) return;
@@ -1780,7 +2193,7 @@ function hangSpiral(
     // their mats, all of a pocket if one can, else half each side.
     for (let pass = 0; pass < 3; pass += 1) {
       frames.forEach((frame, at) => {
-        if (frame.hero || frame.gone) return;
+        if (frame.hero || frame.gone || frame.pinned || away(frame)) return;
         for (const side of ['right', 'left', 'bottom', 'top'] as const) {
           const across = side === 'left' || side === 'right';
           const d = gapBeside(frame, side, POCKET);
@@ -2217,6 +2630,23 @@ function centerInGaps(
     }
   };
   tiles.forEach((tile, i) => cover(tile, i, true));
+  // The parts of frames that cross the wall's right or bottom edge show on
+  // the far side through the loop: stand-ins there (never moved, since a
+  // frame at the edge stays put) so frames near them keep their gap.
+  const all: PackedTile[] = [...tiles];
+  for (const tile of tiles) {
+    const overX = tile.x + tile.width > worldWidth;
+    const overY = tile.y + tile.height > worldHeight;
+    const copies: Array<[number, number]> = [];
+    if (overX) copies.push([-worldWidth, 0]);
+    if (overY) copies.push([0, -worldHeight]);
+    if (overX && overY) copies.push([-worldWidth, -worldHeight]);
+    for (const [dx, dy] of copies) {
+      const ghost = { ...tile, x: tile.x + dx, y: tile.y + dy };
+      cover(ghost, all.length, true);
+      all.push(ghost);
+    }
+  }
   const EPS = 0.01;
   /** How far `tile` can move toward `side` before meeting a frame or the wall's edge (looking a column out). */
   const room = (i: number, side: 'left' | 'right' | 'up' | 'down'): number => {
@@ -2239,7 +2669,7 @@ function centerInGaps(
         for (const j of buckets.get(keyOf(bx, by)) ?? []) {
           if (j === i || seen.has(j)) continue;
           seen.add(j);
-          const o = tiles[j]!;
+          const o = all[j]!;
           const overlapsAcross = o.y < t.y + t.height - EPS && o.y + o.height > t.y + EPS;
           const overlapsDown = o.x < t.x + t.width - EPS && o.x + o.width > t.x + EPS;
           if ((side === 'left' || side === 'right') && overlapsAcross) {
@@ -2260,6 +2690,15 @@ function centerInGaps(
   const order = tiles.map((_, i) => i).sort((a, b) => Number(frames[b]?.hero ?? false) - Number(frames[a]?.hero ?? false));
   for (const i of order) {
     const tile = tiles[i]!;
+    // Near the wall's edge some of the frame's neighbours are across the
+    // loop's join, out of sight here: it stays where the grid put it, a
+    // gap from them all.
+    const nearEdge =
+      tile.x < bucketSize ||
+      tile.x + tile.width > worldWidth - bucketSize ||
+      tile.y < bucketSize ||
+      tile.y + tile.height > worldHeight - bucketSize;
+    if (nearEdge) continue;
     for (const axis of ['across', 'down'] as const) {
       const before = room(i, axis === 'across' ? 'left' : 'up');
       const after = room(i, axis === 'across' ? 'right' : 'down');

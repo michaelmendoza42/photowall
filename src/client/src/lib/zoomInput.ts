@@ -1,6 +1,10 @@
 // Zoom input math shared by the single-stream and grouped wall views.
 
-export const MIN_WALL_ZOOM = 0.4;
+/**
+ * The furthest out the wall zooms: where it opens. Further out drew too
+ * many photos at once for pinch zoom to stay smooth (Michael, 2026-11-22).
+ */
+export const MIN_WALL_ZOOM = 0.6;
 export const MAX_WALL_ZOOM = 1;
 /** The zoom a wall opens at. */
 export const DEFAULT_WALL_ZOOM = 0.6;

@@ -27,8 +27,10 @@ describe('wheelZoom (trackpad pinch)', () => {
   });
 
   it('caps a single mouse-wheel notch to a button-sized step', () => {
-    expect(wheelZoom(DEFAULT_WALL_ZOOM, -100)).toBeCloseTo(DEFAULT_WALL_ZOOM * MAX_WHEEL_ZOOM_STEP);
-    expect(wheelZoom(DEFAULT_WALL_ZOOM, 100)).toBeCloseTo(DEFAULT_WALL_ZOOM / MAX_WHEEL_ZOOM_STEP);
+    // From mid-range, so a notch either way stays within the limits.
+    const zoom = (MIN_WALL_ZOOM + MAX_WALL_ZOOM) / 2;
+    expect(wheelZoom(zoom, -100)).toBeCloseTo(zoom * MAX_WHEEL_ZOOM_STEP);
+    expect(wheelZoom(zoom, 100)).toBeCloseTo(zoom / MAX_WHEEL_ZOOM_STEP);
   });
 
   it('clamps to the supported zoom range', () => {

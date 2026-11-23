@@ -76,13 +76,18 @@ export interface PixiSceneView {
   width: number;
   height: number;
   pixelRatio: number;
+  /** Photos drawn small on the zoomed-out wall get the mini tier (desktop). */
+  miniThumbnails?: boolean;
 }
 
 // The opening zoom is an overview: thumbnails keep the first real-library frame responsive.
 export const FAR_ZOOM_MAX = DEFAULT_WALL_ZOOM * 1.05;
 
 /** Wall tiers, smallest to largest. */
-export const WALL_VARIANT_TIERS: readonly MediaVariant[] = ['thumb', 'wall', 'modal', 'detail'];
+export const WALL_VARIANT_TIERS: readonly MediaVariant[] = ['mini', 'thumb', 'wall', 'modal', 'detail'];
+
+/** Tiers picked by drawn size past the overview (the mini tier is the overview's alone). */
+const DRAWN_SIZE_TIERS: readonly MediaVariant[] = ['thumb', 'wall', 'modal', 'detail'];
 
 /** A tier may be stretched this much before the next tier is requested. */
 const TIER_UPSCALE_TOLERANCE = 1.1;
@@ -105,9 +110,27 @@ export function selectTileVariant(input: {
   sourceLongEdge: number | null;
   /** Hero tiles stay sharp even on the zoomed-out overview. */
   featured?: boolean;
+  /** The tile's overview tier (overviewVariant), when not plain thumbnails. */
+  overview?: MediaVariant;
 }): MediaVariant {
-  if (!input.onScreen || (input.zoom <= FAR_ZOOM_MAX && !input.featured)) return 'thumb';
+  if (!input.onScreen || (input.zoom <= FAR_ZOOM_MAX && !input.featured)) return input.overview ?? 'thumb';
   return variantForDrawnSize(input.displayLongEdge, input.sourceLongEdge);
+}
+
+/**
+ * The tier a photo shows on the zoomed-out wall, and off screen at any
+ * zoom: the mini tier when it's drawn small enough at the overview zoom
+ * for it to stay sharp, else the thumbnail. Off-screen tiles use it too,
+ * so a photo panned into view is already loaded (see useOverviewPrefetch).
+ */
+export function overviewVariant(
+  tileLongEdge: number,
+  pixelRatio: number,
+  miniThumbnails: boolean,
+): MediaVariant {
+  if (!miniThumbnails) return 'thumb';
+  const drawn = tileLongEdge * FAR_ZOOM_MAX * pixelRatio;
+  return MEDIA_VARIANT_SPECS.mini.longEdge * TIER_UPSCALE_TOLERANCE >= drawn ? 'mini' : 'thumb';
 }
 
 /** Smallest tier covering a drawn long edge (device px), capped at the source size. */
@@ -119,12 +142,12 @@ export function variantForDrawnSize(
     sourceLongEdge && sourceLongEdge > 0
       ? Math.min(displayLongEdge, sourceLongEdge)
       : displayLongEdge;
-  for (const variant of WALL_VARIANT_TIERS) {
+  for (const variant of DRAWN_SIZE_TIERS) {
     if (MEDIA_VARIANT_SPECS[variant].longEdge * TIER_UPSCALE_TOLERANCE >= needed) {
       return variant;
     }
   }
-  return WALL_VARIANT_TIERS[WALL_VARIANT_TIERS.length - 1]!;
+  return DRAWN_SIZE_TIERS[DRAWN_SIZE_TIERS.length - 1]!;
 }
 
 export interface ShadowLayer {
@@ -173,6 +196,17 @@ export function hangingShadows(
 const MAX_PIXEL_RATIO = 3;
 
 /** Device pixel ratio the wall draws at. */
+/**
+ * Whether the wall uses the mini tier for photos drawn small when zoomed
+ * out: on desktop (a fine pointer that hovers), not on phones and tablets,
+ * which load fine as they are (Michael, 2026-11-23: "prob don't need it for
+ * mobile which seems fine right now").
+ */
+export function wallUsesMiniThumbnails(): boolean {
+  if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return false;
+  return window.matchMedia('(hover: hover) and (pointer: fine)').matches;
+}
+
 export function wallPixelRatio(): number {
   const ratio = typeof window === 'undefined' ? 1 : window.devicePixelRatio || 1;
   return Math.min(MAX_PIXEL_RATIO, Math.max(1, ratio));
@@ -206,6 +240,7 @@ export function buildPixiSceneSprites(
       displayLongEdge: Math.max(tile.width, tile.height) * zoom * view.pixelRatio,
       sourceLongEdge,
       featured: tile.featured === true,
+      overview: overviewVariant(Math.max(tile.width, tile.height), view.pixelRatio, view.miniThumbnails === true),
     });
 
     const tileRect = { x: tile.x, y, width: tile.width, height: tile.height };
@@ -253,13 +288,13 @@ export function buildPixiSceneSprites(
 
 /** Largest tier any on-screen sprite asks for (diagnostics and tests). */
 export function largestOnScreenVariant(sprites: readonly PixiSceneSprite[]): MediaVariant {
-  let largest: MediaVariant = 'thumb';
+  let largest: MediaVariant | null = null;
   for (const sprite of sprites) {
-    if (sprite.onScreen && variantRank(sprite.variant) > variantRank(largest)) {
+    if (sprite.onScreen && (largest === null || variantRank(sprite.variant) > variantRank(largest))) {
       largest = sprite.variant;
     }
   }
-  return largest;
+  return largest ?? 'thumb';
 }
 
 /**

@@ -4,11 +4,11 @@ test('supports two-finger pinch zoom and touch zoom controls', async ({ page, is
   test.skip(!isMobile, 'touch zoom controls are intentionally mobile-only');
   await page.goto('/');
   const wall = page.getByTestId('wall-canvas');
-  await expect(wall).toHaveAttribute('data-zoom', '1.00', { timeout: 60_000 });
+  await expect(wall).toHaveAttribute('data-zoom', '0.60', { timeout: 60_000 });
   await expect(page.getByRole('button', { name: 'Zoom in' })).toBeVisible();
 
   await page.getByRole('button', { name: 'Zoom in' }).evaluate((button) => (button as HTMLElement).click());
-  await expect.poll(() => wall.getAttribute('data-zoom')).not.toBe('1.00');
+  await expect.poll(() => wall.getAttribute('data-zoom')).not.toBe('0.60');
   const afterButton = Number.parseFloat((await wall.getAttribute('data-zoom'))!);
 
   await wall.evaluate((element) => {
@@ -66,7 +66,7 @@ test('two-finger pinch zooms around the pinch point, not the screen corner', asy
   test.skip(!isMobile, 'touch pinch is mobile-only');
   await page.goto('/');
   const wall = page.getByTestId('wall-canvas');
-  await expect(wall).toHaveAttribute('data-zoom', '1.00', { timeout: 60_000 });
+  await expect(wall).toHaveAttribute('data-zoom', '0.60', { timeout: 60_000 });
   await expect(page.getByTestId('wall-photo-tile').first()).toBeVisible();
 
   const mid = await exposedTilePointNearCenter(page);
@@ -86,7 +86,7 @@ test('two-finger pinch zooms around the pinch point, not the screen corner', asy
     element.dispatchEvent(new TouchEvent('touchend', { touches: [], bubbles: true }));
   }, mid);
 
-  await expect.poll(async () => Number.parseFloat((await wall.getAttribute('data-zoom'))!)).toBeGreaterThan(1.5);
+  await expect.poll(async () => Number.parseFloat((await wall.getAttribute('data-zoom'))!)).toBeGreaterThan(0.9);
   await expect.poll(() => photoPointAt(page, mid.x, mid.y)).toMatchObject({ photoId: before!.photoId });
   const after = await photoPointAt(page, mid.x, mid.y);
   expect(Math.abs(after!.fx - before!.fx)).toBeLessThan(0.05);
@@ -97,7 +97,7 @@ test('ctrl/⌘ wheel (trackpad pinch) zooms around the cursor', async ({ page, i
   test.skip(isMobile, 'trackpad pinch is desktop-only');
   await page.goto('/');
   const wall = page.getByTestId('wall-canvas');
-  await expect(wall).toHaveAttribute('data-zoom', '1.00', { timeout: 60_000 });
+  await expect(wall).toHaveAttribute('data-zoom', '0.60', { timeout: 60_000 });
   await expect(page.getByTestId('wall-photo-tile').first()).toBeVisible();
 
   const cursor = await exposedTilePointNearCenter(page);
@@ -109,9 +109,57 @@ test('ctrl/⌘ wheel (trackpad pinch) zooms around the cursor', async ({ page, i
   for (let step = 0; step < 6; step += 1) await page.mouse.wheel(0, -8);
   await page.keyboard.up('Control');
 
-  await expect.poll(async () => Number.parseFloat((await wall.getAttribute('data-zoom'))!)).toBeGreaterThan(1.5);
+  await expect.poll(async () => Number.parseFloat((await wall.getAttribute('data-zoom'))!)).toBeGreaterThan(0.9);
   await expect.poll(() => photoPointAt(page, cursor.x, cursor.y)).toMatchObject({ photoId: before!.photoId });
   const after = await photoPointAt(page, cursor.x, cursor.y);
+  expect(Math.abs(after!.fx - before!.fx)).toBeLessThan(0.05);
+  expect(Math.abs(after!.fy - before!.fy)).toBeLessThan(0.05);
+});
+
+test('zoom steps faster than the wall redraws keep the cursor\'s photo put, even at the zoom limit', async ({ page, isMobile }) => {
+  test.skip(isMobile, 'trackpad pinch is desktop-only');
+  await page.goto('/');
+  const wall = page.getByTestId('wall-canvas');
+  await expect(wall).toHaveAttribute('data-zoom', '0.60', { timeout: 60_000 });
+  await expect(page.getByTestId('wall-photo-tile').first()).toBeVisible();
+
+  const cursor = await exposedTilePointNearCenter(page);
+  const before = await photoPointAt(page, cursor.x, cursor.y);
+  expect(before).not.toBeNull();
+  await page.mouse.move(cursor.x, cursor.y);
+  // A slow CPU, so the wall redraws slower than the events come, as a big
+  // wall does on a real machine.
+  const cdp = await page.context().newCDPSession(page);
+  await cdp.send('Emulation.setCPUThrottlingRate', { rate: 12 });
+
+  // A real trackpad pinch: ⌘-wheel events every few milliseconds, past
+  // the zoom limit, without waiting for the wall to redraw (Michael,
+  // 2026-11-22: the zoom point jumped in Chrome; a redraw landing after a
+  // newer step put an older zoom back, so the next step pivoted twice).
+  const cameraAtLimit = await wall.evaluate(async (element, point) => {
+    const fire = (deltaY: number) =>
+      element.dispatchEvent(new WheelEvent('wheel', {
+        deltaY, metaKey: true, clientX: point.x, clientY: point.y, bubbles: true, cancelable: true,
+      }));
+    for (let step = 0; step < 40; step += 1) {
+      fire(-6);
+      await new Promise((resolve) => setTimeout(resolve, 6));
+    }
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    const atLimit = `${element.dataset['cameraX']},${element.dataset['cameraY']},${element.dataset['zoom']}`;
+    for (let step = 0; step < 20; step += 1) {
+      fire(-6);
+      await new Promise((resolve) => setTimeout(resolve, 6));
+    }
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    return { atLimit, after: `${element.dataset['cameraX']},${element.dataset['cameraY']},${element.dataset['zoom']}` };
+  }, cursor);
+
+  expect(cameraAtLimit.atLimit.endsWith(',1.00')).toBe(true);
+  // Zooming further in at the limit moves nothing.
+  expect(cameraAtLimit.after).toBe(cameraAtLimit.atLimit);
+  const after = await photoPointAt(page, cursor.x, cursor.y);
+  expect(after?.photoId).toBe(before!.photoId);
   expect(Math.abs(after!.fx - before!.fx)).toBeLessThan(0.05);
   expect(Math.abs(after!.fy - before!.fy)).toBeLessThan(0.05);
 });

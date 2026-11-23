@@ -95,7 +95,7 @@ it('reports how well the framed wall is hung', async () => {
       const ms = performance.now() - started;
       const m = measureWall(
         layout.rows.flatMap((r) => r.tiles),
-        { columnWidth, gap: layout.gap, featuredPhotoIds: layout.featuredPhotoIds, photos },
+        { columnWidth, gap: layout.gap, featuredPhotoIds: layout.featuredPhotoIds, photos, loop: { width: layout.worldWidth, height: layout.contentHeight } },
       );
       // Lower is better: the worst seam either way, how many run long, and
       // penalties for favorites far out or small, frames off their photo's

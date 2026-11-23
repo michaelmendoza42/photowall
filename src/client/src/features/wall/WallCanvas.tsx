@@ -20,6 +20,7 @@ import {
 import type { GroupedWallFoundation } from "../layout/groupedWall.js";
 import { useWallFocusNavigator } from "./useWallFocusNavigator.js";
 import { useCenterCameraOnLayout, useTileFrames, useRadialWallLayout } from "./useRadialWallLayout.js";
+import { useOverviewPrefetch } from "./useOverviewPrefetch.js";
 import { useCameraGlide } from "../../lib/useCameraGlide.js";
 import type { WallFocusNavigator } from "./focusNavigation.js";
 import {
@@ -278,10 +279,12 @@ export function WallCanvas(props: WallCanvasProps): JSX.Element {
 	const [zoom, setZoom] = useState(DEFAULT_WALL_ZOOM);
 	const [signpostsVisible, setSignpostsVisible] = useState(false);
 
+	// The live zoom. applyZoom, the only writer, updates it with the state,
+	// so handlers see each step at once. Never copy the state back into it:
+	// a render that lands after a newer step would restore an older zoom,
+	// and the next step would apply its pivot a second time (the wall
+	// jumped mid-zoom when wheel events came faster than renders).
 	const zoomRef = useRef(zoom);
-	useEffect(() => {
-		zoomRef.current = zoom;
-	}, [zoom]);
 
 	const hoverPreviewRef = useRef<HoverPreviewState | null>(null);
 	hoverPreviewRef.current = hoverPreview;
@@ -455,6 +458,13 @@ export function WallCanvas(props: WallCanvasProps): JSX.Element {
 		featuredFrames,
 	});
 	const tileFrames = useTileFrames(packed, photos, photosById, randomFrames, featuredFrames);
+	useOverviewPrefetch({
+		rows: packed.rows,
+		featuredPhotoIds: packed.featuredPhotoIds,
+		photosById,
+		center: { x: packed.worldWidth / 2, y: packed.contentHeight / 2 },
+		mediaSourceResolver,
+	});
 	/** Hung tiles cast a shadow about half a gap wide. */
 	const shadowBlur = packed.gap > 0 ? packed.gap * 0.45 : undefined;
 	// The world is sized to the photos; the viewport only sets tile size.

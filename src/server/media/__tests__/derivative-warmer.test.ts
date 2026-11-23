@@ -48,13 +48,17 @@ describe('DerivativeWarmer', () => {
     expect(result).toEqual({
       running: false,
       snapshotId: 'snap-1',
-      total: 6,
-      done: 6,
-      rendered: 3,
-      failed: 2,
+      total: 9,
+      done: 9,
+      rendered: 5,
+      failed: 3,
     });
     expect(new Set(derivatives.calls.map((c) => `${c.request.photoId}:${c.request.variant}`)))
-      .toEqual(new Set(['a:thumb', 'a:wall', 'b:thumb', 'b:wall', 'broken:thumb', 'broken:wall']));
+      .toEqual(new Set([
+        'a:mini', 'a:thumb', 'a:wall',
+        'b:mini', 'b:thumb', 'b:wall',
+        'broken:mini', 'broken:thumb', 'broken:wall',
+      ]));
     expect(derivatives.calls.every((c) => c.priority === 'background')).toBe(true);
     expect(derivatives.calls.every((c) => c.request.format === 'webp')).toBe(true);
   });

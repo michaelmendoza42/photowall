@@ -1,10 +1,12 @@
 import { describe, expect, it } from 'vitest';
+import { overviewPrefetchSources } from '../useOverviewPrefetch.js';
 import {
   coverCropFrame,
   buildPixiSceneSprites,
   FAR_ZOOM_MAX,
   largestOnScreenVariant,
   selectTileVariant,
+  overviewVariant,
   type PixiSceneView,
 } from '../pixiScene.js';
 
@@ -282,5 +284,64 @@ describe('coverCropFrame', () => {
       const frame = coverCropFrame({ width: 4000, height: 6000 }, { width: tw, height: th });
       expect(frame.width / frame.height).toBeCloseTo(tw / th, 6);
     }
+  });
+});
+
+describe('overviewVariant (mini tier)', () => {
+  it('gives photos drawn small on the zoomed-out wall the mini tier, on desktop only', () => {
+    // 200 world px at the overview zoom on a 2× screen: about 250 device px.
+    expect(overviewVariant(200, 2, true)).toBe('mini');
+    expect(overviewVariant(200, 2, false)).toBe('thumb');
+    // A favorite twice the size would be soft at 256 px: it keeps the thumbnail.
+    expect(overviewVariant(400, 2, true)).toBe('thumb');
+  });
+
+  it('is what zoomed-out and off-screen tiles ask for, so a prefetched photo is the one shown', () => {
+    const tile = { onScreen: true, sourceLongEdge: 6000, displayLongEdge: 200 };
+    expect(selectTileVariant({ ...tile, zoom: 0.6, overview: 'mini' })).toBe('mini');
+    expect(selectTileVariant({ ...tile, zoom: 1, onScreen: false, overview: 'mini' })).toBe('mini');
+    // Zoomed in, on screen, drawn size decides; the mini tier is the overview's alone.
+    expect(selectTileVariant({ ...tile, zoom: 1, overview: 'mini' })).toBe('thumb');
+  });
+});
+
+describe('overviewPrefetchSources', () => {
+  const photo = (id: string) => ({
+    id,
+    width: 6000,
+    height: 4000,
+    aspectRatio: 1.5,
+    relativePath: `a/${id}.jpg`,
+    directoryPath: 'a',
+    filename: `${id}.jpg`,
+    fileSize: 1,
+    mtimeMs: 5,
+    year: 2024,
+    yearSource: 'top-level' as const,
+  });
+  const tile = (photoId: string, x: number, y: number, width = 150) => ({
+    photoId, x, y, width, height: width / 1.5, sourceWidth: 6000, sourceHeight: 4000, lane: 0, mosaic: 0,
+  });
+
+  it('lists each photo once, nearest the middle first, skipping featured photos, at the tier its tile shows', () => {
+    const photosById = new Map(['a', 'b', 'c', 'f'].map((id) => [id, photo(id)]));
+    const rows = [
+      { index: 0, offsetTop: 0, height: 500, tiles: [tile('a', 900, 0), tile('b', 480, 480), tile('f', 500, 500, 800)] },
+      { index: 1, offsetTop: 500, height: 500, tiles: [tile('c', 0, 900), tile('a', 520, 520, 400)] },
+    ];
+    const sources = overviewPrefetchSources({
+      rows: rows as never,
+      featuredPhotoIds: new Set(['f']),
+      photosById: photosById as never,
+      pixelRatio: 2,
+      miniThumbnails: true,
+      center: { x: 500, y: 500 },
+    });
+    // By distance to the middle: b, the large a, c, the small a far out.
+    expect(sources.map((src) => new URL(src, 'http://x').pathname.split('/').pop())).toEqual(['b', 'a', 'c', 'a']);
+    // A photo shown at two sizes is fetched at both tiers: thumb for the large one, mini for the small.
+    expect(sources[1]).toContain('variant=thumb');
+    expect(sources[0]).toContain('variant=mini');
+    expect(sources[3]).toContain('variant=mini');
   });
 });

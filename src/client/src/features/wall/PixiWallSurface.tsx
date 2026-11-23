@@ -8,6 +8,7 @@ import {
   largestOnScreenVariant,
   variantRank,
   wallPixelRatio,
+  wallUsesMiniThumbnails,
   type PixiSceneSprite,
   type PixiSceneTileInput,
 } from './pixiScene.js';
@@ -26,10 +27,16 @@ import {
   touchTexture,
 } from './textureScheduler.js';
 
-const MAX_TEXTURE_CACHE_ENTRIES = 128;
+/**
+ * A backstop only: memory (MAX_TEXTURE_CACHE_BYTES) is the real limit. It
+ * was 128, fewer than a zoomed-out screen holds, so panning back reloaded
+ * photos just seen.
+ */
+const MAX_TEXTURE_CACHE_ENTRIES = 4096;
 /** Zoomed-in tiers are large; cap decoded texture memory, not just count. */
 const MAX_TEXTURE_CACHE_BYTES = 384 * 1024 * 1024;
-const MAX_CONCURRENT_TEXTURE_LOADS = 4;
+/** As many as a browser fetches from one server at once over HTTP/1.1. */
+const MAX_CONCURRENT_TEXTURE_LOADS = 6;
 
 export interface PixiWallSurfaceProps {
   tiles: readonly PixiSceneTileInput[];
@@ -95,15 +102,16 @@ export const PixiWallSurface = memo(function PixiWallSurface(
 
   // Draw at the device pixel ratio so high-DPI screens aren't upscaled 2×.
   const pixelRatio = wallPixelRatio();
+  const miniThumbnails = useMemo(() => wallUsesMiniThumbnails(), []);
   const sprites = useMemo(
     () =>
       buildPixiSceneSprites(
         tiles,
         zoom,
-        { width: viewportWidth, height: viewportHeight, pixelRatio },
+        { width: viewportWidth, height: viewportHeight, pixelRatio, miniThumbnails },
         mediaSourceResolver,
       ),
-    [tiles, zoom, viewportWidth, viewportHeight, pixelRatio, mediaSourceResolver],
+    [tiles, zoom, viewportWidth, viewportHeight, pixelRatio, miniThumbnails, mediaSourceResolver],
   );
   const activeVariant = useMemo(() => largestOnScreenVariant(sprites), [sprites]);
 

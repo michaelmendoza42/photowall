@@ -9,7 +9,7 @@ import type { GroupedWallFoundation } from './groupedWall.js';
 import { featuredCellSize } from './featuredGeometry.js';
 import { insetByGap, WALL_GAP_RATIO } from './wallSpacing.js';
 import { buildGalleryWallLayout, type GalleryTraceEvent } from './galleryWall.js';
-import { buildSpiralWallLayout } from './spiralWall.js';
+import { buildSpiralWallLayout, FAVORITE_COLUMNS } from './spiralWall.js';
 import {
   buildRadialWallLayout,
   groupPhotosByDirectory,
@@ -49,6 +49,7 @@ export function buildWallLayout(input: {
       ...buildRadialWallLayout({ groups: [], referenceWidth: 0, maxRowHeight: 0, columnWidthFactors: [] }),
       gap: 0,
       spacing,
+      tileScale: WALL_TILE_SCALE,
     };
   }
   const groups: RadialWallGroup[] =
@@ -59,27 +60,31 @@ export function buildWallLayout(input: {
         }))
       : groupPhotosByDirectory(photos);
   const featured = featuredPhotoIds ? withFeatured(groups, featuredPhotoIds) : groups;
-  const sized = (tileScale: number) => {
+  const sized = (tileScale: number, hung: WallSpacing = spacing) => {
     const options = {
       referenceWidth: input.referenceWidth,
       maxRowHeight: DEFAULT_MAX_ROW_HEIGHT,
       columnWidthFactors: DEFAULT_MOSAIC_COLUMN_FACTORS,
       tileScale,
     };
-    const gap = radialMeanColumnWidth(options) * WALL_GAP_RATIO[spacing];
+    const gap = radialMeanColumnWidth(options) * WALL_GAP_RATIO[hung];
     // On a framed wall the featured frame itself fills the box: its cell is
     // a gap larger, since every frame sits half a gap in from its cell.
     const heroBox =
-      spacing === 'framed' ? { width: boxWidth + gap, height: boxHeight + gap } : { width: boxWidth, height: boxHeight };
-    return { options, gap, heroBox, maxTileHeight: montageTileCap(featured, heroBox, gap, heroFramed) };
+      hung === 'framed' ? { width: boxWidth + gap, height: boxHeight + gap } : { width: boxWidth, height: boxHeight };
+    const framedHero = hung === 'framed' || heroFramed;
+    return { options, gap, heroBox, maxTileHeight: montageTileCap(featured, heroBox, gap, framedHero) };
   };
   let { options, gap, heroBox, maxTileHeight } = sized(WALL_TILE_SCALE);
-  // The size cap is an area: a column tile, as wide as its column, can only
-  // meet it by being cut shorter. Narrower columns shrink the montage
-  // evenly instead, until most photos fit the cap in their own shape (the
-  // framed wall hangs each frame narrower on its own).
-  if (spacing !== 'framed' && maxTileHeight) {
-    const scale = columnScaleForCap(featured, maxTileHeight, radialMeanColumnWidth(options));
+  // The size cap is an area: a tile can only meet it by being cut shorter.
+  // Instead the whole montage shrinks evenly, until a favorite two columns
+  // wide fits the cap in its own shape, so sizes keep their spread under
+  // it. Worked out the framed wall's way for every spacing, so switching
+  // spacing never changes how big photos are (Michael, 2026-11-22: "let's
+  // normalize/standarize it all").
+  const forScale = spacing === 'framed' ? maxTileHeight : sized(WALL_TILE_SCALE, 'framed').maxTileHeight;
+  if (forScale) {
+    const scale = columnScaleForCap(featured, forScale, radialMeanColumnWidth(options) * FAVORITE_COLUMNS);
     if (scale < 1) ({ options, gap, heroBox, maxTileHeight } = sized(WALL_TILE_SCALE * scale));
   }
   const layout = spacing === 'framed'
@@ -104,7 +109,7 @@ export function buildWallLayout(input: {
         featuredFramed: heroFramed,
         featuredGap: gap,
       });
-  if (gap <= 0) return { ...layout, gap, spacing };
+  if (gap <= 0) return { ...layout, gap, spacing, tileScale: options.tileScale };
   // Each tile sits half a gap in from its cell, with its photo's real size.
   const byId = new Map(photos.map((photo) => [photo.id, photo]));
   return {
@@ -121,6 +126,7 @@ export function buildWallLayout(input: {
     })),
     gap,
     spacing,
+    tileScale: options.tileScale,
   };
 }
 
@@ -204,7 +210,12 @@ export function columnScaleForCap(
 }
 
 /** A wall layout, with the gap its tiles were drawn in from their cells. */
-export type WallLayout = RadialWallLayout & { gap: number; spacing: WallSpacing };
+export type WallLayout = RadialWallLayout & {
+  gap: number;
+  spacing: WallSpacing;
+  /** The tile scale the wall was hung at (smaller where the featured photo's cap shrank it). */
+  tileScale: number;
+};
 
 /**
  * Photos that hang larger on a framed wall: favorites, and photos too

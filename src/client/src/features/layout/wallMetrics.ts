@@ -60,6 +60,11 @@ export interface MeasureOptions {
   photos: readonly PhotoQueryRecord[];
   /** Seams counted in `seamsOverLimit` run longer than this, in columns. */
   seamLimit?: number;
+  /**
+   * The wall's size where it loops: frames crossing its right or bottom
+   * edge cover the far side too, so the wall there isn't bare.
+   */
+  loop?: { width: number; height: number };
 }
 
 /**
@@ -150,7 +155,7 @@ export function measureWall(
     longestVertical: seams.find((seam) => seam.axis === 'vertical')?.columns ?? 0,
     longestHorizontal: seams.find((seam) => seam.axis === 'horizontal')?.columns ?? 0,
     seamsOverLimit: (100 * seams.filter((seam) => seam.columns > limit).length) / Math.max(1, tiles.length),
-    ...measureHoles(tiles, options.columnWidth),
+    ...measureHoles(tiles, options.columnWidth, undefined, options.loop),
     favoriteMedianRank: ranks.length > 0 ? ranks[Math.floor(ranks.length / 2)]! : null,
     favoriteWorstRank: ranks.length > 0 ? ranks[ranks.length - 1]! : null,
     favoriteAreaRatio:
@@ -190,6 +195,8 @@ export function measureHoles(
   columnWidth: number,
   /** Patches smaller than this (square columns) aren't counted. */
   minArea = 0.2,
+  /** The wall's size where it loops (see MeasureOptions.loop). */
+  loop?: { width: number; height: number },
 ): { largestHole: number; holes: number; holeBoxes: Array<{ x: number; y: number; width: number; height: number; area: number }> } {
   if (tiles.length === 0 || !(columnWidth > 0)) return { largestHole: 0, holes: 0, holeBoxes: [] };
   const step = columnWidth / 16;
@@ -199,22 +206,40 @@ export function measureHoles(
     width = Math.max(width, tile.x + tile.width);
     height = Math.max(height, tile.y + tile.height);
   }
+  if (loop) {
+    width = loop.width;
+    height = loop.height;
+  }
   const cols = Math.ceil(width / step);
   const rows = Math.ceil(height / step);
   const covered = new Uint8Array(cols * rows);
   for (const tile of tiles) {
-    const x0 = Math.max(0, Math.floor(tile.x / step + 0.25));
-    const x1 = Math.min(cols, Math.ceil((tile.x + tile.width) / step - 0.25));
-    const y0 = Math.max(0, Math.floor(tile.y / step + 0.25));
-    const y1 = Math.min(rows, Math.ceil((tile.y + tile.height) / step - 0.25));
-    for (let y = y0; y < y1; y += 1) covered.fill(1, y * cols + x0, y * cols + x1);
+    const x0 = Math.floor(tile.x / step + 0.25);
+    const x1 = Math.ceil((tile.x + tile.width) / step - 0.25);
+    const y0 = Math.floor(tile.y / step + 0.25);
+    const y1 = Math.ceil((tile.y + tile.height) / step - 0.25);
+    if (loop) {
+      // Through the loop, a frame past an edge covers the far side.
+      for (let y = y0; y < y1; y += 1) {
+        const row = ((y % rows) + rows) % rows;
+        for (let x = x0; x < x1; x += 1) covered[row * cols + (((x % cols) + cols) % cols)] = 1;
+      }
+      continue;
+    }
+    for (let y = Math.max(0, y0); y < Math.min(rows, y1); y += 1) {
+      covered.fill(1, y * cols + Math.max(0, x0), y * cols + Math.min(cols, x1));
+    }
   }
   const bare = new Uint8Array(cols * rows);
-  for (let y = 1; y < rows - 1; y += 1) {
-    for (let x = 1; x < cols - 1; x += 1) {
+  const at = (x: number, y: number) =>
+    loop ? covered[(((y % rows) + rows) % rows) * cols + (((x % cols) + cols) % cols)] : covered[y * cols + x];
+  // Without a loop the wall's outer cells aren't judged (nothing lies past them).
+  const inset = loop ? 0 : 1;
+  for (let y = inset; y < rows - inset; y += 1) {
+    for (let x = inset; x < cols - inset; x += 1) {
       let empty = true;
       for (let dy = -1; dy <= 1 && empty; dy += 1) {
-        for (let dx = -1; dx <= 1 && empty; dx += 1) if (covered[(y + dy) * cols + x + dx]) empty = false;
+        for (let dx = -1; dx <= 1 && empty; dx += 1) if (at(x + dx, y + dy)) empty = false;
       }
       if (empty) bare[y * cols + x] = 1;
     }

@@ -46,10 +46,13 @@ export function mediaOriginalPath(
   return `${mediaResourcePath(photoId, variant, DEFAULT_MEDIA_FORMAT, mtimeMs)}&edit=original`;
 }
 
-/** Variants, smallest to largest. `detail` serves zoomed-in wall tiles. */
-export type MediaVariant = 'thumb' | 'wall' | 'modal' | 'detail';
+/**
+ * Variants, smallest to largest. `mini` serves photos drawn small on the
+ * zoomed-out wall (desktop); `detail` serves zoomed-in wall tiles.
+ */
+export type MediaVariant = 'mini' | 'thumb' | 'wall' | 'modal' | 'detail';
 
-export const MEDIA_VARIANT_VALUES: readonly MediaVariant[] = ['thumb', 'wall', 'modal', 'detail'];
+export const MEDIA_VARIANT_VALUES: readonly MediaVariant[] = ['mini', 'thumb', 'wall', 'modal', 'detail'];
 
 /** Output formats. webp is the default; jpeg is the universal fallback. */
 export type MediaFormat = 'webp' | 'jpeg';
@@ -68,6 +71,14 @@ export const MediaQuerySchema = z.object({
 
 /** Single tuning point for initial/overview thumbnail sharpness. */
 export const THUMBNAIL_LONG_EDGE_PX = 512;
+
+/**
+ * The zoomed-out wall's small photos: small enough that a whole wall's
+ * worth loads ahead in the background, so nothing pops in as you pan
+ * (Michael, 2026-11-23: "should we load even lower res thumbnails so that
+ * nothing is loading in as we scroll?").
+ */
+export const MINI_LONG_EDGE_PX = 256;
 
 /**
  * Variant specification used by the server pipeline.
@@ -91,6 +102,7 @@ export interface MediaVariantSpec {
  * tile at maximum wall zoom on a 2× display.
  */
 export const MEDIA_VARIANT_SPECS: Record<MediaVariant, MediaVariantSpec> = {
+  mini: { variant: 'mini', longEdge: MINI_LONG_EDGE_PX, quality: 72 },
   thumb: { variant: 'thumb', longEdge: THUMBNAIL_LONG_EDGE_PX, quality: 72 },
   wall: { variant: 'wall', longEdge: 640, quality: 80 },
   modal: { variant: 'modal', longEdge: 1800, quality: 85 },

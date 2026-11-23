@@ -51,7 +51,7 @@ export class DerivativeWarmer {
   constructor(options: DerivativeWarmerOptions) {
     this.derivatives = options.derivatives;
     this.logger = options.logger;
-    this.variants = options.variants ?? ['thumb', 'wall'];
+    this.variants = options.variants ?? ['mini', 'thumb', 'wall'];
     this.format = options.format ?? 'webp';
     this.concurrency = options.concurrency ?? 2;
     this.editFor = options.editFor;

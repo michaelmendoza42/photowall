@@ -153,6 +153,19 @@ const HERO_SIDE_SCALE_MAX = 1.25;
 
 /** No photo hangs more than this many times on a wall (once, and one repeat). */
 const MAX_PHOTO_USES = 2;
+/** With loop joins, how many tiles may go in to bring a boundary's columns level before it's left. */
+const LOOP_LEVEL_TRIES = 16;
+/** With loop joins, how far up from the bottom (in column widths) boundaries are brought back. */
+const LOOP_RESTORE_COLUMNS = 4;
+/** A pair is levelled first where no column beside it ends within this share of the smallest tile of that level. */
+const LOOP_LEVEL_SEPARATION = 0.35;
+/** How far down (a share of its width) each column starts where a spaced wall loops... */
+const LOOP_OFFSET_MIN = 0.15;
+const LOOP_OFFSET_MAX = 0.6;
+/** ...and how far past the right edge the last column runs (a share of its width). */
+const LOOP_WRAP_MIN = 0.3;
+const LOOP_WRAP_MAX = 0.6;
+const LOOP_SEED = 'radial-wall-loop';
 
 const EMPTY_LAYOUT: RadialWallLayout = {
   rows: [],
@@ -184,6 +197,18 @@ interface Pack {
   photosLeft: number;
   /** Heroes that couldn't be placed: this height doesn't work. */
   heroesMissing: number;
+  /** With loop joins, a column boundary that didn't come back to where it started (see packShapes). */
+  loopBroken?: boolean;
+}
+
+/**
+ * Columns that interlock where the wall loops (see packShapes): each
+ * starts this far down (and ends as far past the bottom), and the last
+ * column runs past the right edge into the first's place.
+ */
+interface LoopJoins {
+  offsets: number[];
+  worldWidth: number;
 }
 
 /** A group's featured photo, the columns its hero tile spans and its size. */
@@ -321,6 +346,21 @@ export function buildRadialWallLayout(options: RadialWallOptions): RadialWallLay
     if (!photo || !span || !size) return;
     heroes.push({ group, photo, ...span, ...size, y: regions.seeds[group]!.y });
   });
+  // Without the ragged edge (spacing), the loop's joins interlock like the
+  // rest of the wall: the columns shift right so the last runs past the
+  // edge into the first's place, and each starts at its own height.
+  let loop: LoopJoins | undefined;
+  let wrap = 0;
+  if (options.raggedEdge === false && columns.length >= MIN_RING_COLUMNS) {
+    const share = (key: string, min: number, max: number) => min + (max - min) * stableUnitInterval(LOOP_SEED, key);
+    wrap = columns[columns.length - 1]!.width * share('wrap', LOOP_WRAP_MIN, LOOP_WRAP_MAX);
+    for (const column of columns) column.x += wrap;
+    loop = {
+      offsets: columns.map((column, lane) => column.width * share(`offset:${lane}`, LOOP_OFFSET_MIN, LOOP_OFFSET_MAX)),
+      worldWidth,
+    };
+  }
+  let looping = loop;
   const packAt = (height: number): Pack =>
     packShapes(
       shapeQueues,
@@ -330,10 +370,12 @@ export function buildRadialWallLayout(options: RadialWallOptions): RadialWallLay
       estimatedHeight / height,
       heroes,
       options.maxTileHeight ?? noTileCap,
+      looping,
     );
-  const fits = (pack: Pack): boolean => pack.photosLeft === 0 && pack.heroesMissing === 0;
+  const fits = (pack: Pack): boolean => pack.photosLeft === 0 && pack.heroesMissing === 0 && !pack.loopBroken;
 
   // Smallest height whose interior holds every photo.
+  const search = (): { fitting: Pack; high: number } | null => {
   let low = estimatedHeight * 0.94;
   let high = estimatedHeight * 1.06;
   let fitting = packAt(high);
@@ -342,12 +384,7 @@ export function buildRadialWallLayout(options: RadialWallOptions): RadialWallLay
     high *= 1.15;
     fitting = packAt(high);
   }
-  if (!fits(fitting)) {
-    // A hero that can't be placed at any height: lay the wall out without.
-    return heroes.length > 0
-      ? buildRadialWallLayout({ ...options, featuredBox: undefined })
-      : EMPTY_LAYOUT;
-  }
+  if (!fits(fitting)) return null;
   // The estimate can also run tall: step down until a height fails.
   for (let attempt = 0; attempt < 8; attempt += 1) {
     const pack = packAt(low);
@@ -366,6 +403,22 @@ export function buildRadialWallLayout(options: RadialWallOptions): RadialWallLay
       low = middle;
     }
   }
+  return { fitting, high };
+  };
+  let found = search();
+  if (!found && looping) {
+    // No height closes every column onto itself: the joins stay straight.
+    looping = undefined;
+    for (const column of columns) column.x -= wrap;
+    found = search();
+  }
+  if (!found) {
+    // A hero that can't be placed at any height: lay the wall out without.
+    return heroes.length > 0
+      ? buildRadialWallLayout({ ...options, featuredBox: undefined })
+      : EMPTY_LAYOUT;
+  }
+  const { fitting, high } = found;
 
   const contentHeight = high;
   const { slots } = fitting;
@@ -576,6 +629,14 @@ function packShapes(
   heroes: readonly Hero[] = [],
   /** The tallest a tile of a given width may be. */
   maxTileHeight: (width: number) => number = noTileCap,
+  /**
+   * The wall's loop joins hung like the rest of it (spacing): columns start
+   * and end at their own heights, and the last and first columns meet
+   * through the loop like any two neighbours. Near the bottom, boundaries
+   * that moved come back to where they started, so every column wraps onto
+   * itself; if one can't, the pack says so (loopBroken).
+   */
+  loop?: LoopJoins,
 ): Pack {
   /** A photo's height in a column, within the cap. */
   const tileHeight = (width: number, photo: PhotoQueryRecord): number =>
@@ -589,8 +650,17 @@ function packShapes(
     Math.min(...initialColumns.map((column) => column.width)) * RESPLIT_MIN_WIDTH_RATIO;
   const maxWidth =
     Math.max(...initialColumns.map((column) => column.width)) * RESPLIT_MAX_WIDTH_RATIO;
-  const tops = new Array<number>(columns.length).fill(0);
-  const seamStarts = new Array<number>(Math.max(0, columns.length - 1)).fill(0);
+  const tops = loop ? loop.offsets.slice() : new Array<number>(columns.length).fill(0);
+  /** Where each column ends: the wall's height, past it by its offset with loop joins. */
+  const ends = columns.map((_, lane) => height + (loop?.offsets[lane] ?? 0));
+  const seamStarts = new Array<number>(Math.max(0, columns.length - (loop ? 0 : 1))).fill(0);
+  /** Where each boundary started (the x its right column starts at), for loop joins. */
+  const startsAt = initialColumns.map((column) => column.x);
+  /** How far up from its column's end a boundary is brought back to where it started. */
+  const restoreSpan = loop ? LOOP_RESTORE_COLUMNS * Math.max(...initialColumns.map((column) => column.width)) : 0;
+  const boundaries = loop ? columns.length : columns.length - 1;
+  /** The columns either side of a boundary (the last one is between the last column and the first, through the loop). */
+  const sides = (boundary: number): [number, number] => [boundary, (boundary + 1) % columns.length];
   const slots: Slot[] = [];
   /** Index in `slots` of each column's bottom tile. */
   const lastSlot = new Array<number>(columns.length).fill(-1);
@@ -607,17 +677,20 @@ function packShapes(
   }
   let open = columns.length;
   const lastLane = columns.length - 1;
-  const isOpen = (index: number): boolean => tops[index]! < height - ALIGN_EPSILON_PX;
+  const isOpen = (index: number): boolean => tops[index]! < ends[index]! - ALIGN_EPSILON_PX;
   const hasOriginals = (group: number): boolean => heads[group]! < queues[group]!.length;
   // A group whose only photo is its hero has nothing to repeat.
   const anyGroup = (group: number) => queues[group]!.length > 0;
   // Walls too narrow for an interior have no ring: every tile is an original.
   const hasRing = columns.length >= MIN_RING_COLUMNS;
   const inRing = (lane: number): boolean =>
-    hasRing && (lane === 0 || lane === lastLane || tops[lane]! <= ALIGN_EPSILON_PX);
+    hasRing && (lane === 0 || lane === lastLane || tops[lane]! <= (loop?.offsets[lane] ?? 0) + ALIGN_EPSILON_PX);
 
   /** Who shapes a tile at a point, and whether with a repeat. */
-  const sourceAt = (lane: number, x: number, y: number, closing: boolean) => {
+  const sourceAt = (lane: number, rawX: number, rawY: number, closing: boolean) => {
+    // Past the edges (loop joins), the wall carries on from the other side.
+    const x = loop ? rawX % loop.worldWidth : rawX;
+    const y = loop ? rawY % height : rawY;
     const regionY = y * regionScaleY;
     if ((!hasRing || (!closing && !inRing(lane))) && photosLeft > 0) {
       return { group: regions.ownerAt(x, regionY, hasOriginals), repeat: false };
@@ -706,27 +779,83 @@ function packShapes(
 
   /** Shift lined-up boundaries next to lanes `first`..`last`, breaking the seam. */
   const resplitAround = (first: number, last: number): void => {
-    for (let boundary = first - 1; boundary <= last; boundary += 1) {
-      if (boundary < 0 || boundary >= columns.length - 1 || locked.has(boundary)) continue;
-      const left = tops[boundary]!;
-      const right = tops[boundary + 1]!;
+    for (let raw = first - 1; raw <= last; raw += 1) {
+      const boundary = loop ? (raw + boundaries) % boundaries : raw;
+      if (boundary < 0 || boundary >= boundaries || locked.has(boundary)) continue;
+      const [leftLane, rightLane] = sides(boundary);
+      const left = tops[leftLane]!;
+      const right = tops[rightLane]!;
       if (Math.abs(left - right) > ALIGN_EPSILON_PX) continue;
       const level = Math.max(left, right);
-      if (level >= height - ALIGN_EPSILON_PX) continue;
+      if (level >= Math.min(ends[leftLane]!, ends[rightLane]!) - ALIGN_EPSILON_PX) continue;
+      const restoring = loop !== undefined && level >= Math.min(ends[leftLane]!, ends[rightLane]!) - restoreSpan;
+      if (restoring && atStart(boundary)) continue;
       // Tiles below a moved boundary start at one level, so the two
       // columns must end exactly level: stretch the shorter one's bottom
       // tile by the sub-pixel difference, or leave the boundary be.
       if (left !== right) {
-        const lower = left < right ? boundary : boundary + 1;
+        const lower = left < right ? leftLane : rightLane;
         const slot = bottomSlot(lower);
         if (!slot) continue;
         slot.height += level - tops[lower]!;
         tops[lower] = level;
       }
-      if (resplitBoundary(columns, boundary, minWidth, maxWidth)) {
-        seamStarts[boundary] = level;
-      }
+      const moved = restoring ? restoreBoundary(boundary) : shiftBoundary(boundary);
+      if (moved) seamStarts[boundary] = level;
     }
+  };
+
+  /** Whether a boundary is where it started. */
+  const atStart = (boundary: number): boolean => {
+    const [, rightLane] = sides(boundary);
+    return Math.abs(columns[rightLane]!.x - startsAt[rightLane]!) <= ALIGN_EPSILON_PX;
+  };
+
+  /** A boundary moved to break a seam; through the loop, between the last column and the first. */
+  const shiftBoundary = (boundary: number): boolean => {
+    if (boundary < columns.length - 1) return resplitBoundary(columns, boundary, minWidth, maxWidth);
+    // The last column and the first, side by side through the loop.
+    const last = columns[lastLane]!;
+    const pair = [last, { x: last.x + last.width, width: columns[0]!.width }];
+    if (!resplitBoundary(pair, 0, minWidth, maxWidth)) return false;
+    const firstX = pair[1]!.x - loop!.worldWidth;
+    // The first column never starts left of the wall's edge.
+    if (firstX < 0) return false;
+    columns[lastLane] = pair[0]!;
+    columns[0] = { x: firstX, width: pair[1]!.width };
+    return true;
+  };
+
+  /**
+   * The left column's width once a boundary has moved back toward where it
+   * started, as far as both columns stay within their widths allow (all
+   * the way, if they can); null if it can't move at all.
+   */
+  const restoredWidth = (boundary: number): number | null => {
+    const [leftLane, rightLane] = sides(boundary);
+    const left = columns[leftLane]!;
+    const total = left.width + columns[rightLane]!.width;
+    // Where the right column started, carried round the loop beside the left one.
+    let start = startsAt[rightLane]!;
+    if (boundary === columns.length - 1) start += loop!.worldWidth;
+    const lowest = Math.max(minWidth, total - maxWidth);
+    const highest = Math.min(maxWidth, total - minWidth);
+    if (lowest > highest) return null;
+    const leftWidth = Math.min(highest, Math.max(lowest, start - left.x));
+    return Math.abs(leftWidth - left.width) <= ALIGN_EPSILON_PX ? null : leftWidth;
+  };
+
+  /** A boundary moved back to where it started, so its columns wrap onto themselves. */
+  const restoreBoundary = (boundary: number): boolean => {
+    const [leftLane, rightLane] = sides(boundary);
+    const left = columns[leftLane]!;
+    const total = left.width + columns[rightLane]!.width;
+    const leftWidth = restoredWidth(boundary);
+    if (leftWidth === null) return false;
+    const rightX = left.x + leftWidth - (boundary === columns.length - 1 ? loop!.worldWidth : 0);
+    columns[leftLane] = { x: left.x, width: leftWidth };
+    columns[rightLane] = { x: rightX, width: total - leftWidth };
+    return true;
   };
 
   /**
@@ -765,7 +894,8 @@ function packShapes(
       Math.max(...lanes.map((lane) => columns[lane]!.width)) * DISPLAY_HEIGHT_MIN_WIDTH_RATIO;
     // Below the hero there must be room for at least one more tile, so it
     // never touches the outer ring.
-    if (goal + hero.height > height - minTile || goal > targetTop + hero.height) return 'skip';
+    const bottom = Math.min(...lanes.map((lane) => ends[lane]!));
+    if (goal + hero.height > bottom - minTile || goal > targetTop + hero.height) return 'skip';
     const stretches: Array<{ slot: Slot; lane: number }> = [];
     let waiting = false;
     for (const lane of lanes) {
@@ -825,6 +955,80 @@ function packShapes(
     return 'placed';
   };
 
+  /** Tries to bring each boundary back left; how many times, per boundary. */
+  const levelTries = new Array<number>(boundaries).fill(0);
+  /**
+   * Near the bottom (loop joins), a boundary not where it started brings
+   * its two columns level, a tile at a time, so it can move back (in
+   * resplitAround). Whether a tile went in.
+   */
+  const levelForRestore = (): boolean => {
+    // Pairs whose level no column beside them ends at go first: levelling
+    // at a neighbour's level would run a horizontal seam on.
+    const order: number[] = [];
+    const later: number[] = [];
+    for (let boundary = 0; boundary < boundaries; boundary += 1) {
+      const [leftLane, rightLane] = sides(boundary);
+      const goal = Math.max(tops[leftLane]!, tops[rightLane]!);
+      const minTile = Math.min(columns[leftLane]!.width, columns[rightLane]!.width) * DISPLAY_HEIGHT_MIN_WIDTH_RATIO;
+      const beside = [(leftLane - 1 + columns.length) % columns.length, (rightLane + 1) % columns.length]
+        .filter((lane) => lane !== leftLane && lane !== rightLane);
+      const runsOn = beside.some((lane) => Math.abs(tops[lane]! - goal) < minTile * LOOP_LEVEL_SEPARATION);
+      (runsOn ? later : order).push(boundary);
+    }
+    for (const boundary of [...order, ...later]) {
+      if (locked.has(boundary) || atStart(boundary) || levelTries[boundary]! >= LOOP_LEVEL_TRIES) continue;
+      // Not yet: a neighbour has to come back first, or a column would get too narrow.
+      if (restoredWidth(boundary) === null) continue;
+      const [leftLane, rightLane] = sides(boundary);
+      if (!isOpen(leftLane) || !isOpen(rightLane)) continue;
+      const end = Math.min(ends[leftLane]!, ends[rightLane]!);
+      if (Math.min(tops[leftLane]!, tops[rightLane]!) < end - restoreSpan) continue;
+      const goal = Math.max(tops[leftLane]!, tops[rightLane]!);
+      const lower = tops[leftLane]! < tops[rightLane]! ? leftLane : rightLane;
+      const column = columns[lower]!;
+      const minTile = column.width * DISPLAY_HEIGHT_MIN_WIDTH_RATIO;
+      // Level, with room left below for the closing tile.
+      // Level, with room left below for the closing tile.
+      if (goal > end - minTile) {
+        levelTries[boundary] = LOOP_LEVEL_TRIES;
+        continue;
+      }
+      levelTries[boundary]! += 1;
+      const gap = goal - tops[lower]!;
+      if (gap <= ALIGN_EPSILON_PX) {
+        resplitAround(leftLane, leftLane);
+        return false;
+      }
+      const smallest = Math.min(minTile, maxTileHeight(column.width));
+      const slot = bottomSlot(lower);
+      if (gap < smallest && slot && gap / slot.height <= HERO_ADJUST_MAX_RATIO && slot.height + gap <= maxTileHeight(slot.width)) {
+        slot.height += gap;
+        tops[lower] = goal;
+        resplitAround(lower, lower);
+        return true;
+      }
+      const source = sourceAt(lower, column.x + column.width / 2, tops[lower]! + gap / 2, false);
+      if (source.group < 0) continue;
+      // A tile cut to close the gap exactly; too small a gap takes the
+      // smallest tile (the other column is then the lower one), too big a
+      // gap a usual tile on the way.
+      const bottom =
+        gap >= smallest && gap <= closableGap(lower)
+          ? goal
+          : gap < smallest
+            ? tops[lower]! + smallest
+            : tops[lower]! + Math.min(tileHeight(column.width, peek(source.group, source.repeat)), gap - smallest);
+      if (bottom > ends[lower]! - minTile) {
+        levelTries[boundary] = LOOP_LEVEL_TRIES;
+        continue;
+      }
+      place(lower, source, take(source.group, source.repeat, column.width, bottom - tops[lower]!), bottom);
+      return true;
+    }
+    return false;
+  };
+
   while (open > 0) {
     let heroPlaced = false;
     for (let index = 0; index < pendingHeroes.length; index += 1) {
@@ -841,6 +1045,7 @@ function packShapes(
       break;
     }
     if (heroPlaced) continue;
+    if (loop && levelForRestore()) continue;
     const sources = new Map<number, { group: number; repeat: boolean }>();
     // A waiting hero's columns stop once they reach its ready height, so
     // ordinary tiles don't stack past where it belongs.
@@ -854,17 +1059,17 @@ function packShapes(
     const packable = (index: number): boolean => isOpen(index) && !parked.has(index);
     let anyPackable = false;
     for (let index = 0; index < columns.length && !anyPackable; index += 1) anyPackable = packable(index);
-    const choice = chooseColumn(columns, tops, seamStarts, height, anyPackable ? packable : isOpen, (lane) => {
+    const choice = chooseColumn(columns, tops, seamStarts, (lane) => ends[lane]!, anyPackable ? packable : isOpen, (lane) => {
       const column = columns[lane]!;
       const source = sourceAt(lane, column.x + column.width / 2, tops[lane]! + column.width / 2, false);
       sources.set(lane, source);
       return { group: source.group, photo: peek(source.group, source.repeat) };
-    }, tileHeight, maxTileHeight);
+    }, tileHeight, maxTileHeight, loop !== undefined);
     const column = columns[choice.lane]!;
     const minTile = column.width * DISPLAY_HEIGHT_MIN_WIDTH_RATIO;
-    if (choice.bottom > height - minTile) {
+    if (choice.bottom > ends[choice.lane]! - minTile) {
       const top = tops[choice.lane]!;
-      const gap = height - top;
+      const gap = ends[choice.lane]! - top;
       // Too tall for one tile within the cap: close it with as many as it takes.
       const step = gap / Math.max(1, Math.ceil(gap / maxTileHeight(column.width)));
       const source = sourceAt(choice.lane, column.x + column.width / 2, top + step / 2, true);
@@ -875,21 +1080,37 @@ function packShapes(
     place(choice.lane, source, take(source.group, source.repeat, column.width, null), choice.bottom);
   }
 
-  return { slots, photosLeft, heroesMissing: heroesMissing + pendingHeroes.length };
+  // Every column wraps onto itself only if every boundary came back.
+  let loopBroken = false;
+  if (loop) {
+    for (let boundary = 0; boundary < boundaries; boundary += 1) if (!atStart(boundary)) loopBroken = true;
+    // Tiles wholly past the bottom belong at the top.
+    for (const slot of slots) if (slot.y >= height - ALIGN_EPSILON_PX) slot.y -= height;
+  }
+  return { slots, photosLeft, heroesMissing: heroesMissing + pendingHeroes.length, loopBroken };
 }
 
 function chooseColumn(
   columns: readonly ColumnGeometry[],
   tops: readonly number[],
   seamStarts: readonly number[],
-  height: number,
+  /** Where a column ends. */
+  endOf: (lane: number) => number,
   isOpen: (index: number) => boolean,
   photoFor: (lane: number) => { group: number; photo: PhotoQueryRecord },
   /** A photo's height in a column, within the cap. */
   tileHeight: (width: number, photo: PhotoQueryRecord) => number = computeDisplayHeight,
   /** The tallest a tile of a given width may be. */
   maxTileHeight: (width: number) => number = noTileCap,
+  /** The last and first columns are neighbours through the loop (loop joins). */
+  wraps = false,
 ): { lane: number; group: number; bottom: number } {
+  const last = columns.length - 1;
+  /** A column's neighbours, through the loop too with loop joins. */
+  const neighborsOf = (lane: number): number[] =>
+    wraps ? [(lane - 1 + columns.length) % columns.length, (lane + 1) % columns.length] : [lane - 1, lane + 1].filter((n) => n >= 0 && n <= last);
+  /** The boundary between two neighbouring columns (the last one is between the last column and the first). */
+  const boundaryOf = (a: number, b: number): number => (wraps && Math.abs(a - b) === last ? last : Math.min(a, b));
   // The few lowest open columns, by linear scan (worlds can have 100+).
   const candidates: number[] = [];
   for (let index = 0; index < columns.length; index += 1) {
@@ -906,8 +1127,7 @@ function chooseColumn(
   let bestScore = Number.POSITIVE_INFINITY;
   const consider = (lane: number, group: number, bottom: number, crop: number, bonus: number): void => {
     let neighborDelta = 0;
-    if (lane > 0) neighborDelta += Math.abs(bottom - tops[lane - 1]!);
-    if (lane < columns.length - 1) neighborDelta += Math.abs(bottom - tops[lane + 1]!);
+    for (const neighbor of neighborsOf(lane)) neighborDelta += Math.abs(bottom - tops[neighbor]!);
     const score =
       (bottom - lowest) * SKYLINE_SPREAD_WEIGHT +
       neighborDelta * NEIGHBOR_DELTA_WEIGHT +
@@ -926,9 +1146,9 @@ function chooseColumn(
     const natural = tileHeight(width, photo);
     consider(lane, group, top + natural, 0, 0);
 
-    for (const neighbor of [lane - 1, lane + 1]) {
-      if (neighbor < 0 || neighbor >= columns.length) continue;
+    for (const neighbor of neighborsOf(lane)) {
       const target = tops[neighbor]!;
+      const height = endOf(lane);
       if (target - top <= ALIGN_EPSILON_PX || target > height) continue;
       if (target - top > maxTileHeight(width)) continue;
       // Lining up just short of the bottom would leave a sliver to close.
@@ -936,7 +1156,7 @@ function chooseColumn(
       if (target < height - ALIGN_EPSILON_PX && target > height - sliver) continue;
       const crop = computeCropPenalty(width, photo, target - top);
       if (crop > LEVEL_MAX_CROP) continue;
-      const boundary = Math.min(lane, neighbor);
+      const boundary = boundaryOf(lane, neighbor);
       const reference = columns[boundary]!.width;
       const run = Math.min(top, target) - seamStarts[boundary]!;
       const excess = run - reference * SEAM_FREE_RUN_PX;

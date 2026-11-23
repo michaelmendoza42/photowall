@@ -34,26 +34,40 @@ const tilesOf = (layout: { rows: Array<{ tiles: PackedTile[] }> }) =>
   layout.rows.flatMap((row) => row.tiles);
 
 describe('wall spacing', () => {
-  it('spaces the gapless wall out evenly without moving it', () => {
+  it('spaces the wall out evenly, with its columns interlocking where it loops', () => {
+    // Michael, 2026-11-23: "keep the old algo. but improve the edges with the
+    // tesselation rule", "let's prioritize spacing".
     const none = layoutFor('none');
     const spaced = layoutFor('spaced');
     expect(none.gap).toBe(0);
     expect(spaced.gap).toBeGreaterThan(0);
     expect(spaced.worldWidth).toBeCloseTo(none.worldWidth, 6);
-    // Interior tiles (not stretched past the edge on the gapless wall) are
-    // the same cells, half a gap in on every side.
-    const byKey = (t: PackedTile) => `${t.photoId}:${t.lane}`;
-    const spacedTiles = new Map(tilesOf(spaced).map((t) => [byKey(t), t]));
-    let compared = 0;
-    for (const tile of tilesOf(none)) {
-      if (tile.layer) continue;
-      const other = spacedTiles.get(byKey(tile));
-      if (!other) continue;
-      compared += 1;
-      expect(other.x).toBeCloseTo(tile.x + spaced.gap / 2, 6);
-      expect(other.width).toBeCloseTo(tile.width - spaced.gap, 6);
+    const tiles = tilesOf(spaced);
+    const W = spaced.worldWidth;
+    const H = spaced.contentHeight;
+    // One gap between neighbours everywhere, through the loop too.
+    const around = [[W, 0], [0, H], [W, H], [W, -H]].flatMap(([dx, dy]) =>
+      tiles.map((t) => ({ ...t, x: t.x + dx!, y: t.y + dy! })),
+    );
+    let closest = Number.POSITIVE_INFINITY;
+    for (const a of tiles) {
+      for (const b of [...tiles, ...around]) {
+        if (a === b) continue;
+        const dx = Math.max(b.x - (a.x + a.width), a.x - (b.x + b.width));
+        const dy = Math.max(b.y - (a.y + a.height), a.y - (b.y + b.height));
+        if (dy < 0) closest = Math.min(closest, dx);
+        else if (dx < 0) closest = Math.min(closest, dy);
+      }
     }
-    expect(compared).toBeGreaterThan(100);
+    expect(closest).toBeGreaterThanOrEqual(spaced.gap - 0.5);
+    // Columns cross the top/bottom join at their own heights: the gap along
+    // it never runs straight across the wall.
+    const across = tiles.filter((t) => t.y < H - 1 && t.y + t.height > H + 1);
+    expect(across.length).toBeGreaterThan(0);
+    const crossings = new Set(across.map((t) => Math.round(t.y + t.height - H)));
+    expect(crossings.size).toBeGreaterThan(across.length / 2);
+    // The last column runs on past the right edge, into the first's place.
+    expect(tiles.some((t) => t.x < W - 1 && t.x + t.width > W + 1)).toBe(true);
   });
 
   it('frames every photo uncropped, with even gaps between frames', () => {
@@ -234,6 +248,72 @@ describe('wall spacing', () => {
         const largest = Math.max(...tiles.filter((t) => t !== hero && !ids.has(t.photoId)).map((t) => t.width * t.height));
         expect(largest / (hero.width * hero.height)).toBeLessThanOrEqual(MONTAGE_MAX_AREA_SHARE + 1e-3);
       }
+    }
+  });
+
+  it('keeps a framed wall\'s sizes varied under a small portrait featured photo', () => {
+    // New York / The City: a mostly-portrait album, a portrait featured
+    // photo, a wide screen. The cap binds, yet sizes keep their spread and
+    // favorites hang clearly larger (Michael, 2026-11-22: "all the photos
+    // are the same size and it doesn't resemble a coherent mosaic at all").
+    const photos = Array.from({ length: 400 }, (_, index) => {
+      const p = photo(index, 40);
+      const [width, height] = index % 3 === 2 ? [6000, 4000] : [4000, 6000];
+      return { ...p, width, height, aspectRatio: width / height, ...(index === 1 ? { featured: true } : {}) };
+    });
+    const ids = new Set([photos[1]!.id]);
+    for (const viewport of [{ width: 1440, height: 900 }, { width: 2000, height: 1000 }]) {
+      const layout = buildWallLayout({
+        photos,
+        referenceWidth: computeWorldWidth(viewport.width),
+        featuredBox: { width: viewport.width * 0.9, height: viewport.height * 0.9 },
+        featuredPhotoIds: ids,
+        spacing: 'framed',
+      });
+      const label = `${viewport.width}×${viewport.height}`;
+      const tiles = tilesOf(layout).filter((t) => !t.duplicate && !ids.has(t.photoId));
+      const area = (t: PackedTile) => (t.width + layout.gap) * (t.height + layout.gap);
+      const starred = new Set(photos.filter((p) => p.starred).map((p) => p.id));
+      const ordinary = tiles.filter((t) => !starred.has(t.photoId)).map(area).sort((a, b) => a - b);
+      const favorites = tiles.filter((t) => starred.has(t.photoId)).map(area).sort((a, b) => a - b);
+      const at = (xs: number[], share: number) => xs[Math.floor((xs.length - 1) * share)]!;
+      // No one width takes over (it held 85% of the frames when every photo
+      // squashed up against the cap).
+      const widths = new Map<number, number>();
+      for (const t of tiles) {
+        const w = Math.round(t.width + layout.gap);
+        widths.set(w, (widths.get(w) ?? 0) + 1);
+      }
+      expect(Math.max(...widths.values()) / tiles.length, label).toBeLessThan(0.7);
+      expect(at(favorites, 0.5) / at(ordinary, 0.5), label).toBeGreaterThan(3);
+    }
+  });
+
+  it('hangs photos the same size on every spacing, under a binding cap too', () => {
+    // Switching spacing never changes how big photos are (Michael,
+    // 2026-11-22: "let's normalize/standarize it all").
+    const photos = Array.from({ length: 400 }, (_, index) => {
+      const p = photo(index, 40);
+      const [width, height] = index % 3 === 2 ? [6000, 4000] : [4000, 6000];
+      return { ...p, width, height, aspectRatio: width / height, ...(index === 1 ? { featured: true } : {}) };
+    });
+    const ids = new Set([photos[1]!.id]);
+    for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 }]) {
+      const medians = (['none', 'spaced', 'framed'] as const).map((spacing) => {
+        const layout = buildWallLayout({
+          photos,
+          referenceWidth: computeWorldWidth(viewport.width),
+          featuredBox: { width: viewport.width * 0.9, height: viewport.height * 0.9 },
+          featuredPhotoIds: ids,
+          spacing,
+        });
+        const areas = tilesOf(layout)
+          .filter((t) => !ids.has(t.photoId))
+          .map((t) => (t.width + layout.gap) * (t.height + layout.gap))
+          .sort((a, b) => a - b);
+        return Math.sqrt(areas[Math.floor(areas.length / 2)]!);
+      });
+      expect(Math.max(...medians) / Math.min(...medians), `${viewport.width}×${viewport.height}`).toBeLessThan(1.15);
     }
   });
 

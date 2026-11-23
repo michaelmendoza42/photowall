@@ -49,7 +49,7 @@ npm run test:browser
 - `zoom-detail-tiers.spec.ts` — protects zoom-aware derivative tiers: thumbnails at overview, then screen-resolution tiers (at 2× DPR) for on-screen photos when zoomed in, plus the focused view
 - `media-diagnostics.spec.ts` — proves the real wall advances through browser texture stages, the server observes media outcomes, and neither diagnostic snapshot exposes media identifiers
 - `mobile-wall-gestures.spec.ts` — protects tap-outside-to-close, swipe next/previous and pinch zoom/pan on the focused photo, mobile drag/fling: velocity-responsive glide, prompt slow-release stop, pause/reduced-motion/catch cancellation, no backward jitter while a fling settles, and tap-to-open
-- `mobile-pinch-zoom.spec.ts` — protects touch pinch and zoom buttons, and that touch pinch and trackpad (ctrl/⌘-wheel) zoom pivot on the pinch point or cursor rather than the screen corner
+- `mobile-pinch-zoom.spec.ts` — protects touch pinch and zoom buttons, and that touch pinch and trackpad (ctrl/⌘-wheel) zoom pivot on the pinch point or cursor rather than the screen corner, including ⌘-wheel steps arriving faster than the wall redraws (CPU throttled) and steps past the zoom limit, which move nothing
 
 ## Changelog
 
