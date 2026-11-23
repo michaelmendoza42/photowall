@@ -12,7 +12,7 @@ import {
 import type { WallControls } from '../../controls/ControlsPanel.js';
 
 /**
- * Wall spacing and photo-view frames: the curator's defaults, unless this
+ * Wall spacing and simple photo view: the curator's defaults, unless this
  * viewer chose otherwise (remembered on this browser).
  */
 export function useWallDisplay(curatorDefaults: WallDisplaySettings | undefined): {
@@ -30,9 +30,9 @@ export function useWallDisplay(curatorDefaults: WallDisplaySettings | undefined)
     controls: {
       spacing: display.spacing,
       onSpacingChange: (spacing) => updateDisplayPreference({ ...displayPreference, spacing }),
-      lightboxFrames: display.lightboxFrames,
-      onLightboxFramesChange: (lightboxFrames) =>
-        updateDisplayPreference({ ...displayPreference, lightboxFrames }),
+      simplePhotoView: display.simplePhotoView,
+      onSimplePhotoViewChange: (simplePhotoView) =>
+        updateDisplayPreference({ ...displayPreference, simplePhotoView }),
       customized: Object.keys(displayPreference).length > 0,
       onReset: () => updateDisplayPreference({}),
     },

@@ -264,7 +264,7 @@ describe('curation routes', () => {
       vip: false,
       vipPinSet: false,
       libraryWrites: false,
-      display: { spacing: 'none', lightboxFrames: false, randomFrames: 'standard' },
+      display: { spacing: 'none', simplePhotoView: false, randomFrames: 'standard', featuredFrames: true },
     });
     expect((await photos()).totalMatching).toBe(4);
     // Even asked for directly, viewers never get hidden photos.
@@ -799,19 +799,23 @@ describe('curation routes', () => {
     const session = async (withCookie?: string) =>
       (await app.inject({ method: 'GET', url: CURATION_SESSION_PATH, headers: withCookie ? { cookie: withCookie } : {} }))
         .json() as CurationSessionResponse;
-    expect((await session()).display).toEqual({ spacing: 'none', lightboxFrames: false, randomFrames: 'standard' });
+    expect((await session()).display).toEqual({ spacing: 'none', simplePhotoView: false, randomFrames: 'standard', featuredFrames: true });
     expect((await curatorPut('', CURATION_DISPLAY_PATH, { spacing: 'framed' })).statusCode).toBe(403);
     expect((await curatorPut(cookie, CURATION_DISPLAY_PATH, { spacing: 'tiled' })).statusCode).toBe(400);
     expect((await curatorPut(cookie, CURATION_DISPLAY_PATH, { spacing: 'framed' })).json()).toMatchObject({
-      display: { spacing: 'framed', lightboxFrames: false },
+      display: { spacing: 'framed', simplePhotoView: false },
     });
-    await curatorPut(cookie, CURATION_DISPLAY_PATH, { lightboxFrames: true });
+    await curatorPut(cookie, CURATION_DISPLAY_PATH, { simplePhotoView: true });
     // Random frames come from the standard frames, the fancy ones, or both.
     expect((await curatorPut(cookie, CURATION_DISPLAY_PATH, { randomFrames: 'gaudy' })).statusCode).toBe(400);
     await curatorPut(cookie, CURATION_DISPLAY_PATH, { randomFrames: 'fancy' });
+    // Featured photos can hang unframed on walls without frames.
+    expect((await curatorPut(cookie, CURATION_DISPLAY_PATH, { featuredFrames: 'no' })).statusCode).toBe(400);
+    await curatorPut(cookie, CURATION_DISPLAY_PATH, { featuredFrames: false });
     // Guests start from them; the curation folder keeps them.
-    expect((await session()).display).toEqual({ spacing: 'framed', lightboxFrames: true, randomFrames: 'fancy' });
-    expect((await storedCuration()).settings.display).toEqual({ spacing: 'framed', lightboxFrames: true, randomFrames: 'fancy' });
+    const saved = { spacing: 'framed', simplePhotoView: true, randomFrames: 'fancy', featuredFrames: false };
+    expect((await session()).display).toEqual(saved);
+    expect((await storedCuration()).settings.display).toEqual(saved);
   });
 
   it('unfeatures a photo when it is hidden, and restoring does not feature it again', async () => {

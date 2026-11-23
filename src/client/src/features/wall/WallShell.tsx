@@ -179,15 +179,18 @@ export function WallShell({ pinEntryRoute, shareId }: WallShellProps): JSX.Eleme
     openEditor: editorSession.open,
   });
 
-  // Framed walls pick photos up off the wall, except under reduced motion
-  // or while reviewing a queue.
-  const pickUpEnabled = shownSpacing === 'framed' && !reviewQueue && !prefersReducedMotion();
+  // Framed walls pick photos up off the wall, except in the simple photo
+  // view, under reduced motion or while reviewing a queue.
+  const simplePhotoView = display.simplePhotoView;
+  const pickUpEnabled =
+    shownSpacing === 'framed' && !simplePhotoView && !reviewQueue && !prefersReducedMotion();
 
   const sharedWallProps = {
     photos,
     featuredPhotoIds,
     spacing: shownSpacing,
     randomFrames: display.randomFrames,
+    featuredFrames: display.featuredFrames,
     selectionKey,
     worldWidth,
     hasNextPage: photosQuery.hasNextPage,
@@ -321,9 +324,10 @@ export function WallShell({ pinEntryRoute, shareId }: WallShellProps): JSX.Eleme
           curatorStar={curation.curatorStar}
           curatorFeatured={curation.curatorFeatured}
           curatorFrame={curation.curatorFrame}
-          // A framed wall's photos are always framed in the photo view.
+          // The photo view frames photos only as a framed wall hangs them;
+          // the simple photo view shows the bare photo.
           frame={
-            display.lightboxFrames || shownSpacing === 'framed'
+            shownSpacing === 'framed' && !simplePhotoView
               ? {
                   ...resolvePhotoFrame(focusedPhoto.photo, display.randomFrames),
                   // Drawn as the wall draws it: a featured photo's hero frame.

@@ -155,7 +155,7 @@ describe('import from the JSON curation files', () => {
       onDisplay: [WEDDING],
       defaultView: [],
       defaultStarred: true,
-      display: { spacing: 'framed', lightboxFrames: false, randomFrames: 'standard' },
+      display: { spacing: 'framed', simplePhotoView: false, randomFrames: 'standard', featuredFrames: true },
     });
     const known = [file(`${WEDDING}/img_001.jpg`), file(`${WEDDING}/img_002.jpg`), file(`${WEDDING}/img_003.jpg`)];
 

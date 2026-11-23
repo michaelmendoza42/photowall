@@ -1,4 +1,4 @@
-// A viewer's own choice of wall spacing and photo-view frames, remembered
+// A viewer's own choice of wall spacing and simple photo view, remembered
 // in this browser. Unset, each follows the curator's default.
 
 import {
@@ -20,8 +20,8 @@ export function parseWallDisplayPreference(raw: string | null): WallDisplayPrefe
     if (WALL_SPACINGS.includes(value['spacing'] as WallSpacing)) {
       preference.spacing = value['spacing'] as WallSpacing;
     }
-    if (typeof value['lightboxFrames'] === 'boolean') {
-      preference.lightboxFrames = value['lightboxFrames'];
+    if (typeof value['simplePhotoView'] === 'boolean') {
+      preference.simplePhotoView = value['simplePhotoView'];
     }
     return preference;
   } catch {

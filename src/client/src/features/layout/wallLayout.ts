@@ -6,7 +6,7 @@
 import type { PhotoQueryRecord } from '../../../../shared/api/photos.js';
 import type { WallSpacing } from '../../../../shared/api/curation.js';
 import type { GroupedWallFoundation } from './groupedWall.js';
-import { featuredTileSize } from './featuredGeometry.js';
+import { featuredCellSize } from './featuredGeometry.js';
 import { insetByGap, WALL_GAP_RATIO } from './wallSpacing.js';
 import { buildGalleryWallLayout, type GalleryTraceEvent } from './galleryWall.js';
 import { buildSpiralWallLayout } from './spiralWall.js';
@@ -30,12 +30,18 @@ export function buildWallLayout(input: {
   featuredPhotoIds?: ReadonlySet<string>;
   featuredBox: { width: number; height: number } | null;
   spacing: WallSpacing;
+  /**
+   * Featured photos hang in a frame (the default). A framed wall always
+   * frames them; on the other spacings, unframed ones fill the box bare.
+   */
+  featuredFrames?: boolean;
   /** Watches the framed wall's packer step by step (the packer visualizer). */
   trace?: (event: GalleryTraceEvent) => void;
   /** Which framed-wall packer to use: the spiral, or the older two-sweep one (for comparing them). */
   framedPacker?: 'gallery' | 'spiral';
 }): WallLayout {
   const { photos, groupedFoundation = null, featuredPhotoIds, featuredBox, spacing } = input;
+  const heroFramed = spacing === 'framed' || input.featuredFrames !== false;
   const boxWidth = featuredBox?.width ?? 0;
   const boxHeight = featuredBox?.height ?? 0;
   if (featuredBox === null) {
@@ -65,7 +71,7 @@ export function buildWallLayout(input: {
     // a gap larger, since every frame sits half a gap in from its cell.
     const heroBox =
       spacing === 'framed' ? { width: boxWidth + gap, height: boxHeight + gap } : { width: boxWidth, height: boxHeight };
-    return { options, gap, heroBox, maxTileHeight: montageTileCap(featured, heroBox, gap) };
+    return { options, gap, heroBox, maxTileHeight: montageTileCap(featured, heroBox, gap, heroFramed) };
   };
   let { options, gap, heroBox, maxTileHeight } = sized(WALL_TILE_SCALE);
   // The size cap is an area: a column tile, as wide as its column, can only
@@ -95,6 +101,8 @@ export function buildWallLayout(input: {
         ...(maxTileHeight ? { maxTileHeight: (width: number) => maxTileHeight(width) * COLUMN_CAP_MARGIN } : {}),
         raggedEdge: spacing === 'none',
         ...(boxWidth > 0 && boxHeight > 0 ? { featuredBox: heroBox } : {}),
+        featuredFramed: heroFramed,
+        featuredGap: gap,
       });
   if (gap <= 0) return { ...layout, gap, spacing };
   // Each tile sits half a gap in from its cell, with its photo's real size.
@@ -138,17 +146,19 @@ const COLUMN_CAP_MARGIN = 0.97;
  * The tallest a cell `width` wide may be so its tile (drawn a gap smaller)
  * stays within the montage's share of the smallest featured photo, or
  * null without featured photos on the wall. `heroBox` is the box hero
- * cells fit in; they are drawn a gap smaller too.
+ * cells fit in; they are drawn a gap smaller too, framed unless
+ * `heroFramed` is false.
  */
 export function montageTileCap(
   groups: readonly RadialWallGroup[],
   heroBox: { width: number; height: number },
   gap: number,
+  heroFramed = true,
 ): ((width: number) => number) | null {
   let smallest = Number.POSITIVE_INFINITY;
   for (const group of groups) {
     if (!group.featured || group.photos.length < 2) continue;
-    const size = featuredTileSize(group.featured, heroBox);
+    const size = featuredCellSize(group.featured, heroBox, heroFramed, gap);
     smallest = Math.min(smallest, Math.max(0, size.width - gap) * Math.max(0, size.height - gap));
   }
   if (!Number.isFinite(smallest)) return null;

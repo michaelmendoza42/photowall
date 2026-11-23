@@ -48,7 +48,7 @@ import {
   type PackedTile,
   type PackerResult,
 } from './packer.js';
-import { featuredTileSize } from './featuredGeometry.js';
+import { featuredCellSize } from './featuredGeometry.js';
 import { stableUnitInterval } from './seeded.js';
 import { stableShufflePhotos } from './shuffle.js';
 import { WALL_TILE_SCALE } from './worldWidth.js';
@@ -88,6 +88,10 @@ export interface RadialWallOptions {
    * one, featured photos are laid out like any other.
    */
   featuredBox?: { width: number; height: number };
+  /** Hero tiles hold their photo in a frame (default), or bare. */
+  featuredFramed?: boolean;
+  /** How much smaller than its cell each tile is drawn (spaced walls). */
+  featuredGap?: number;
   /**
    * Let outer-ring tiles reach past the edge so the loop shows no straight
    * seam (default). Spaced walls turn it off: overlapping tiles would read
@@ -205,7 +209,7 @@ export function buildRadialWallLayout(options: RadialWallOptions): RadialWallLay
     group.featured &&
     group.photos.length > 1 &&
     group.photos.includes(group.featured)
-      ? featuredTileSize(group.featured, options.featuredBox)
+      ? featuredCellSize(group.featured, options.featuredBox, options.featuredFramed ?? true, options.featuredGap ?? 0)
       : null,
   );
   const heroArea = heroSizes.reduce((sum, size) => sum + (size ? size.width * size.height : 0), 0);

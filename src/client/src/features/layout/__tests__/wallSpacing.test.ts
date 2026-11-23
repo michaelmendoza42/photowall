@@ -182,6 +182,30 @@ describe('wall spacing', () => {
     }
   });
 
+  it('hangs an unframed featured photo in its own shape on walls without frames', () => {
+    const photos = PHOTOS.map((p, index) => (index === 0 ? { ...p, featured: true } : p));
+    const ids = new Set([photos[0]!.id]);
+    const aspect = photos[0]!.width / photos[0]!.height;
+    const heroOf = (spacing: 'none' | 'spaced' | 'framed', featuredFrames: boolean) =>
+      tilesOf(
+        buildWallLayout({ photos, referenceWidth: 3600, featuredBox: BOX, featuredPhotoIds: ids, spacing, featuredFrames }),
+      ).find((t) => ids.has(t.photoId) && !t.duplicate)!;
+    for (const spacing of ['none', 'spaced'] as const) {
+      const bare = heroOf(spacing, false);
+      // The tile is the photo itself: no frame band, so it's never cropped.
+      expect(bare.width / bare.height).toBeCloseTo(aspect, 2);
+      expect(bare.width).toBeLessThanOrEqual(BOX.width + 1e-6);
+      expect(bare.height).toBeLessThanOrEqual(BOX.height + 1e-6);
+      expect(heroOf(spacing, true).width / heroOf(spacing, true).height).not.toBeCloseTo(aspect, 2);
+    }
+    // A framed wall frames it whatever the setting says.
+    const framed = heroOf('framed', false);
+    expect({ width: framed.width, height: framed.height }).toEqual({
+      width: heroOf('framed', true).width,
+      height: heroOf('framed', true).height,
+    });
+  });
+
   it('never hangs another photo even a third the size of the featured one', () => {
     const photos = Array.from({ length: 300 }, (_, index) => photo(index, 9)).map((p, index) =>
       index === 1 ? { ...p, featured: true } : p,
@@ -189,13 +213,20 @@ describe('wall spacing', () => {
     const ids = new Set([photos[1]!.id]);
     for (const viewport of [{ width: 1000, height: 548 }, { width: 1440, height: 900 }, { width: 390, height: 844 }]) {
       const box = { width: viewport.width * 0.9, height: viewport.height * 0.9 };
-      for (const spacing of ['none', 'spaced', 'framed'] as const) {
+      for (const [spacing, featuredFrames] of [
+        ['none', true],
+        ['none', false],
+        ['spaced', true],
+        ['spaced', false],
+        ['framed', true],
+      ] as const) {
         const layout = buildWallLayout({
           photos,
           referenceWidth: computeWorldWidth(viewport.width),
           featuredBox: box,
           featuredPhotoIds: ids,
           spacing,
+          featuredFrames,
         });
         const tiles = tilesOf(layout);
         const hero = tiles.find((t) => ids.has(t.photoId))!;
@@ -218,13 +249,20 @@ describe('wall spacing', () => {
     const ids = new Set([photos[0]!.id]);
     for (const viewport of [{ width: 1280, height: 720 }, { width: 1000, height: 390 }, { width: 1512, height: 860 }]) {
       const box = { width: viewport.width * 0.9, height: viewport.height * 0.9 };
-      for (const spacing of ['none', 'spaced', 'framed'] as const) {
+      for (const [spacing, featuredFrames] of [
+        ['none', true],
+        ['none', false],
+        ['spaced', true],
+        ['spaced', false],
+        ['framed', true],
+      ] as const) {
         const layout = buildWallLayout({
           photos,
           referenceWidth: computeWorldWidth(viewport.width),
           featuredBox: box,
           featuredPhotoIds: ids,
           spacing,
+          featuredFrames,
         });
         const tiles = tilesOf(layout);
         const hung = new Set(tiles.map((t) => t.photoId));

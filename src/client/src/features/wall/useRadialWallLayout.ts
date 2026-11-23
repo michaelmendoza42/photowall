@@ -37,6 +37,8 @@ export function useRadialWallLayout(input: {
   viewport?: { width: number; height: number };
   /** Edge to edge, spaced apart, or spaced apart in frames. */
   spacing?: WallSpacing;
+  /** Featured photos hang framed on walls without frames too (default). */
+  featuredFrames?: boolean;
 }): WallLayout {
   const {
     photos,
@@ -45,6 +47,7 @@ export function useRadialWallLayout(input: {
     featuredPhotoIds,
     viewport,
     spacing = 'none',
+    featuredFrames = true,
   } = input;
   // Rounded so small window resizes don't re-lay out the whole wall.
   const boxWidth = roundBox((viewport?.width ?? 0) * FEATURED_VIEWPORT_SHARE);
@@ -65,8 +68,9 @@ export function useRadialWallLayout(input: {
         featuredPhotoIds,
         featuredBox: sizeUnknown ? null : { width: boxWidth, height: boxHeight },
         spacing,
+        featuredFrames,
       }),
-    [photos, groupedFoundation, roundedWidth, featuredPhotoIds, boxWidth, boxHeight, sizeUnknown, spacing],
+    [photos, groupedFoundation, roundedWidth, featuredPhotoIds, boxWidth, boxHeight, sizeUnknown, spacing, featuredFrames],
   );
 }
 
@@ -83,26 +87,29 @@ export interface TileFrame {
 
 /**
  * The frame each framed tile hangs in, by photo id: featured photos'
- * hero tiles always, and on a framed wall every other photo too. Unpicked
- * frames are random, picked once per page load.
+ * hero tiles (on walls without frames only while `featuredFrames` is on),
+ * and on a framed wall every other photo too. Unpicked frames are random,
+ * picked once per page load.
  */
 export function useTileFrames(
   layout: WallLayout,
   photos: readonly PhotoQueryRecord[],
   photosById: ReadonlyMap<string, PhotoQueryRecord>,
   randomFrames: RandomFramePool = 'standard',
+  featuredFrames = true,
 ): ReadonlyMap<string, TileFrame> {
   return useMemo(() => {
     const frames = new Map<string, TileFrame>();
     if (layout.spacing === 'framed') {
       for (const photo of photos) frames.set(photo.id, { ...resolvePhotoFrame(photo, randomFrames), kind: 'gallery' });
     }
+    if (layout.spacing !== 'framed' && !featuredFrames) return frames;
     for (const id of layout.featuredPhotoIds) {
       const photo = photosById.get(id);
       if (photo) frames.set(id, { ...resolvePhotoFrame(photo, randomFrames), kind: 'hero' });
     }
     return frames;
-  }, [layout.spacing, layout.featuredPhotoIds, photos, photosById, randomFrames]);
+  }, [layout.spacing, layout.featuredPhotoIds, photos, photosById, randomFrames, featuredFrames]);
 }
 
 /**

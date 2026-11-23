@@ -40,12 +40,12 @@ export interface CurationControls {
   loginPending?: boolean;
 }
 
-/** This viewer's wall spacing and photo-view frames. */
+/** This viewer's wall spacing and simple photo view. */
 export interface WallControls {
   spacing: WallSpacing;
   onSpacingChange: (spacing: WallSpacing) => void;
-  lightboxFrames: boolean;
-  onLightboxFramesChange: (on: boolean) => void;
+  simplePhotoView: boolean;
+  onSimplePhotoViewChange: (on: boolean) => void;
   /** This viewer chose differently from the curator's defaults. */
   customized: boolean;
   /** Go back to the curator's defaults. */
@@ -414,15 +414,18 @@ export function ControlsPanel(props: ControlsPanelProps): JSX.Element {
               testIdPrefix="controls-spacing"
               label="Wall spacing"
             />
-            <label className="controls__toggle">
-              <input
-                type="checkbox"
-                data-testid="controls-lightbox-frames"
-                checked={wall.lightboxFrames}
-                onChange={(e) => wall.onLightboxFramesChange(e.target.checked)}
-              />
-              <span>Frames in photo view</span>
-            </label>
+            {/* Only walls that pick photos up have something to simplify. */}
+            {wall.spacing !== 'none' && (
+              <label className="controls__toggle">
+                <input
+                  type="checkbox"
+                  data-testid="controls-simple-photo-view"
+                  checked={wall.simplePhotoView}
+                  onChange={(e) => wall.onSimplePhotoViewChange(e.target.checked)}
+                />
+                <span>Simple photo view</span>
+              </label>
+            )}
           </section>
 
           {isVip && !isCurator && (

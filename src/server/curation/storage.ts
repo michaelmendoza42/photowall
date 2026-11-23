@@ -53,10 +53,11 @@ export const AlbumSettingsSchema = z.object({
   display: z
     .object({
       spacing: z.enum(WALL_SPACINGS).default('none'),
-      lightboxFrames: z.boolean().default(false),
+      simplePhotoView: z.boolean().default(false),
       randomFrames: z.enum(RANDOM_FRAME_POOLS).default('standard'),
+      featuredFrames: z.boolean().default(true),
     })
-    .default({ spacing: 'none', lightboxFrames: false, randomFrames: 'standard' }),
+    .default({ spacing: 'none', simplePhotoView: false, randomFrames: 'standard', featuredFrames: true }),
 });
 
 export type AlbumSettings = z.infer<typeof AlbumSettingsSchema>;
@@ -66,7 +67,7 @@ export const EMPTY_ALBUM_SETTINGS: AlbumSettings = {
   onDisplay: [],
   defaultView: [],
   defaultStarred: false,
-  display: { spacing: 'none', lightboxFrames: false, randomFrames: 'standard' },
+  display: { spacing: 'none', simplePhotoView: false, randomFrames: 'standard', featuredFrames: true },
 };
 
 export interface CurationPaths {
