@@ -11,15 +11,9 @@ import {
   type PixiSceneSprite,
   type PixiSceneTileInput,
 } from './pixiScene.js';
-import type { WallMediaSourceResolver } from './mediaSourceResolver.js';
-import { destroyPixiApp } from './destroyPixiApp.js';
-import {
-  galleryFrameCanvas,
-  gallerySliceCanvas,
-  SHADOW_SLICE_BLUR_PX,
-  SHADOW_SLICE_BORDER_PX,
-  shadowSliceCanvas,
-} from './featuredFrames.js';
+import type { WallMediaSourceResolver } from '../../lib/mediaSourceResolver.js';
+import { destroyPixiApp } from '../../lib/destroyPixiApp.js';
+import { galleryFrameCanvas, gallerySliceCanvas, SHADOW_SLICE_BLUR_PX, SHADOW_SLICE_BORDER_PX, shadowSliceCanvas } from '../../lib/frameCanvas.js';
 import {
   browserMediaDiagnostics,
   mediaVariantFromSource,

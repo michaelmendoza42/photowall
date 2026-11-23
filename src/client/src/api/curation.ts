@@ -31,7 +31,17 @@ import {
   type PhotoCameraResponse,
   type PhotoEdit,
 } from '../../../shared/api/edits.js';
-import type { PhotoQueryRecord } from '../../../shared/api/photos.js';
+import type { PhotoQueryRecord, ResolvedPhotoFilters } from '../../../shared/api/photos.js';
+import {
+  REVIEW_QUEUE_PATH,
+  REVIEW_SCAN_PATH,
+  REVIEW_STATUS_PATH,
+  reviewFlagPath,
+  reviewProcessedPath,
+  type ReviewQueueResponse,
+  type ReviewScanProgress,
+  type ReviewStatusResponse,
+} from '../../../shared/api/review.js';
 import { fetchJson } from './http.js';
 
 export function fetchCurationSession(signal?: AbortSignal): Promise<CurationSessionResponse> {
@@ -157,4 +167,38 @@ export function createShare(input: ShareCreateRequest): Promise<ShareRecord> {
 
 export function fetchShare(id: string, signal?: AbortSignal): Promise<ShareRecord> {
   return fetchJson(shareResourcePath(id), { signal });
+}
+
+/** The review scan's progress and the queue's counts, over `filters` or the whole library. */
+export function fetchReviewStatus(
+  filters: ResolvedPhotoFilters | null,
+  signal?: AbortSignal,
+): Promise<ReviewStatusResponse> {
+  return fetchJson(REVIEW_STATUS_PATH, { signal, searchParams: reviewScopeParams(filters) });
+}
+
+export function startReviewScan(filters: ResolvedPhotoFilters | null): Promise<ReviewScanProgress> {
+  return fetchJson(REVIEW_SCAN_PATH, { method: 'POST', body: filters ? { filters } : {} });
+}
+
+export function stopReviewScan(): Promise<ReviewScanProgress> {
+  return fetchJson(REVIEW_SCAN_PATH, { method: 'DELETE' });
+}
+
+export function fetchReviewQueue(filters: ResolvedPhotoFilters | null): Promise<ReviewQueueResponse> {
+  return fetchJson(REVIEW_QUEUE_PATH, { searchParams: reviewScopeParams(filters) });
+}
+
+export function setPhotoProcessed(photoId: string, processed: boolean): Promise<{ photo: PhotoQueryRecord }> {
+  return fetchJson(reviewProcessedPath(photoId), { method: 'POST', body: { processed } });
+}
+
+export function setPhotoFlagged(photoId: string, flagged: boolean): Promise<{ photo: PhotoQueryRecord }> {
+  return fetchJson(reviewFlagPath(photoId), { method: 'POST', body: { flagged } });
+}
+
+function reviewScopeParams(filters: ResolvedPhotoFilters | null): URLSearchParams {
+  const params = new URLSearchParams();
+  if (filters) params.set('filters', JSON.stringify(filters));
+  return params;
 }

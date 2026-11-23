@@ -14,7 +14,7 @@ cp .env.example .env   # then edit PHOTO_WALL_HOST_LIBRARY_PATH
 npm run dev            # client on :5176, server on :3001
 ```
 
-Production is the Portainer stack `photo-wall` on mmdebian, port 8092. It deploys only when you push `main` from mmdebian (see `AGENTS.md` "Production deploy"); never run `deploy/compose.portainer.yaml` yourself.
+Production is the Portainer stack `photo-wall` on the host, port 8092. It deploys only when you push `main` from the host (see `AGENTS.md` "Production deploy"); never run `deploy/compose.portainer.yaml` yourself.
 
 Local Docker preview of the production image (project `photo-wall-local`, port 8093):
 

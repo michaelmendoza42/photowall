@@ -10,6 +10,7 @@ import type {
   CurationSessionResponse,
   FrameChoice,
   FrameMat,
+  PhotoFeaturedConflictResponse,
   WallDisplaySettings,
 } from '../../../shared/api/curation.js';
 import {
@@ -32,8 +33,18 @@ import {
   setPhotoFeatured,
   setPhotoFrame,
   setDisplayDefaults,
+  fetchPhotoCamera,
+  fetchReviewQueue,
+  fetchReviewStatus,
+  setPhotoFlagged,
+  setPhotoProcessed,
+  startReviewScan,
+  stopReviewScan,
 } from '../api/curation.js';
-import type { PhotoEdit } from '../../../shared/api/edits.js';
+import { ApiError } from '../api/http.js';
+import type { PhotoQueryRecord, ResolvedPhotoFilters } from '../../../shared/api/photos.js';
+import type { ReviewQueueResponse, ReviewStatusResponse } from '../../../shared/api/review.js';
+import type { PhotoCameraResponse, PhotoEdit } from '../../../shared/api/edits.js';
 import { queryKeys } from './queryKeys.js';
 
 export function useCurationSession(): UseQueryResult<CurationSessionResponse> {
@@ -57,6 +68,8 @@ export function useAlbumCuration(enabled: boolean): UseQueryResult<AlbumCuration
 function refreshWall(qc: QueryClient): void {
   void qc.invalidateQueries({ queryKey: ['photos'] });
   void qc.invalidateQueries({ queryKey: queryKeys.libraryFacets });
+  // Starring, editing and the rest can process a photo.
+  void qc.invalidateQueries({ queryKey: queryKeys.reviewStatus });
 }
 
 export function useCuratorLogin() {
@@ -177,6 +190,13 @@ export function useSetPhotoFeatured() {
   });
 }
 
+/** The album's current featured photo, when featuring failed because of it. */
+export function featuredConflictPhoto(err: unknown): PhotoQueryRecord | null {
+  if (!(err instanceof ApiError) || err.status !== 409) return null;
+  const body = err.body as Partial<PhotoFeaturedConflictResponse> | null;
+  return body?.error === 'featured_exists' && body.current ? body.current : null;
+}
+
 export function useSetPhotoFrame() {
   const qc = useQueryClient();
   return useMutation({
@@ -228,5 +248,62 @@ export function useRescanLibrary() {
   return useMutation({
     mutationFn: () => rescanLibrary(),
     onSuccess: () => void qc.invalidateQueries({ queryKey: queryKeys.libraryStatus }),
+  });
+}
+
+/** The review scan's progress and queue counts; polls while a scan runs. */
+export function useReviewStatus(
+  enabled: boolean,
+  filters: ResolvedPhotoFilters | null,
+): UseQueryResult<ReviewStatusResponse> {
+  return useQuery({
+    queryKey: [...queryKeys.reviewStatus, filters],
+    queryFn: ({ signal }) => fetchReviewStatus(filters, signal),
+    enabled,
+    refetchInterval: (query) => (query.state.data?.scan.running ? 1500 : false),
+  });
+}
+
+export function useReviewScan() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (input: { start: true; filters: ResolvedPhotoFilters | null } | { start: false }) =>
+      input.start ? startReviewScan(input.filters) : stopReviewScan(),
+    onSuccess: () => void qc.invalidateQueries({ queryKey: queryKeys.reviewStatus }),
+  });
+}
+
+/** Mark a photo processed (clearing a hand flag), or flag it by hand. */
+export function useReviewMark() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (input: { photoId: string; processed: boolean } | { photoId: string; flagged: boolean }) =>
+      'processed' in input
+        ? setPhotoProcessed(input.photoId, input.processed)
+        : setPhotoFlagged(input.photoId, input.flagged),
+    onSuccess: () => refreshWall(qc),
+  });
+}
+
+/**
+ * Load the review queue to step through. A one-shot action: the queue is a
+ * list taken when review starts, not a cache to keep fresh.
+ */
+export function useLoadReviewQueue() {
+  return useMutation<ReviewQueueResponse, Error, ResolvedPhotoFilters | null>({
+    mutationFn: (filters) => fetchReviewQueue(filters),
+  });
+}
+
+/**
+ * A photo's camera details from EXIF (its focal length): pending while
+ * loading; an error means unknown. Asked once per photo, never retried.
+ */
+export function usePhotoCamera(photoId: string): UseQueryResult<PhotoCameraResponse> {
+  return useQuery({
+    queryKey: queryKeys.photoCamera(photoId),
+    queryFn: () => fetchPhotoCamera(photoId),
+    retry: false,
+    staleTime: Infinity,
   });
 }

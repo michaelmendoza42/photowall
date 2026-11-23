@@ -10,8 +10,8 @@ import {
 import { WheelGestures, type WheelEventData } from 'wheel-gestures';
 import Lightbox, { type SlideImage } from 'yet-another-react-lightbox';
 import type { PhotoQueryRecord } from '../../../../shared/api/photos.js';
-import { computeFocusedPhotoRenderSize } from '../wall/hoverPreview.js';
-import { photoAlbumName } from '../wall/albumAreas.js';
+import { computeFocusedPhotoRenderSize } from '../layout/hoverPreview.js';
+import { photoAlbumName } from '../layout/albumAreas.js';
 import {
   FRAME_CHOICES,
   FRAME_MATS,
@@ -20,19 +20,14 @@ import {
   type FrameStyle,
   type PhotoFrame,
 } from '../../../../shared/api/curation.js';
-import {
-  FRAME_LABELS,
-  isFancyFrame,
-  galleryFrameDataUrl,
-  galleryMouldingRatio,
-  MAT_LABELS,
-} from '../wall/featuredFrames.js';
-import { framedPhotoAspect, galleryFrameGeometry } from '../wall/wallSpacing.js';
+import { FRAME_LABELS, isFancyFrame, galleryMouldingRatio, MAT_LABELS, tileFrameGeometry } from '../layout/featuredFrames.js';
+import { galleryFrameDataUrl } from '../../lib/frameCanvas.js';
+import { framedPhotoAspect, galleryFrameGeometry } from '../layout/wallSpacing.js';
 import {
   MAX_WHEEL_ZOOM_STEP,
   WHEEL_ZOOM_SENSITIVITY,
   type ScreenPoint,
-} from '../wall/zoomInput.js';
+} from '../../lib/zoomInput.js';
 import {
   LIGHTBOX_ZOOM_FIT,
   clampLightboxPan,
@@ -46,7 +41,11 @@ import {
   resolveWallMediaSource,
   type WallMediaSourcePhoto,
   type WallMediaSourceResolver,
-} from '../wall/mediaSourceResolver.js';
+} from '../../lib/mediaSourceResolver.js';
+import { useFramePickUp, type FramePickUp } from './useFramePickUp.js';
+import { FrameSides } from '../../lib/FrameSides.js';
+import type { ReviewFlag } from '../../../../shared/api/review.js';
+import { PhotoMenu } from './PhotoMenu.js';
 
 export interface FocusedPhotoLightboxProps {
   photo: PhotoQueryRecord;
@@ -63,7 +62,7 @@ export interface FocusedPhotoLightboxProps {
   };
   /** Curator-only: make the photo its album's featured photo, or stop featuring it. */
   /** The frame to show the photo in, when the photo view shows frames. */
-  frame?: { style: FrameStyle; mat: FrameMat };
+  frame?: { style: FrameStyle; mat: FrameMat; kind?: 'hero' | 'gallery' };
   /** Curator-only: pick the photo's frame and mat. */
   curatorFrame?: {
     current: PhotoFrame;
@@ -100,11 +99,37 @@ export interface FocusedPhotoLightboxProps {
   };
   /** The album a Favorites photo came from, shown small at the bottom. */
   sourceAlbum?: string;
+  /** A curator previewing as a guest: the (i) panel shows a guest's details. */
+  viewAsGuest?: boolean;
   /** Curator-only: open the light editor for this photo. */
   onEdit?: () => void;
   /** The photo's image would not load (it may no longer be visible to this viewer). */
   onImageError?: () => void;
+  /** On a framed wall with motion: pick the framed photo up off the wall. */
+  pickUp?: FramePickUp;
+  /** Curator-only: the photo's review flags, processed state and the queue. */
+  review?: {
+    flags: ReviewFlag[];
+    tiltDeg?: number;
+    processed: boolean;
+    flagged: boolean;
+    pending?: boolean;
+    /** Set while stepping through the review queue. */
+    queue?: { position: number; total: number };
+    onToggleProcessed: () => void;
+    /** Reviewing: mark it processed and step on (D). */
+    onDone: () => void;
+    onToggleFlag: () => void;
+    /** Open the editor with Auto: General applied (T). */
+    onAutoStraighten: () => void;
+  };
 }
+
+const FLAG_LABELS: Record<ReviewFlag, string> = {
+  faces: 'Faces',
+  tilt: 'Crooked',
+  manual: 'Flagged by you',
+};
 
 export function buildFocusedPhotoLightboxSlide(
   photo: WallMediaSourcePhoto,
@@ -133,6 +158,8 @@ export function swipeStepDirection(dx: number, dy: number): 'next' | 'previous' 
 
 /** How long the photo takes to slide out, and the next one in. */
 const SWIPE_ANIMATION_MS = 180;
+/** How long a swiped-in frame takes to arrive while the last flies back to the wall. */
+const SWIPE_IN_FAST_MS = 120;
 
 /**
  * Touch swipe on the focused photo. The photo follows the finger; a swipe
@@ -144,10 +171,16 @@ function useSwipeStep(input: {
   viewportWidth: number;
   onNext: (() => void) | undefined;
   onPrevious: (() => void) | undefined;
+  /**
+   * Hands the swiped-away photo off (it flies back to the wall) and steps
+   * at once; the next photo then slides straight in, fast.
+   */
+  swap?: (stepTo: () => void) => void;
 }) {
-  const { photoId, viewportWidth, onNext, onPrevious } = input;
+  const { photoId, viewportWidth, onNext, onPrevious, swap } = input;
   const [offset, setOffset] = useState(0);
   const [animating, setAnimating] = useState(false);
+  const [slideMs, setSlideMs] = useState(SWIPE_ANIMATION_MS);
   const start = useRef<{ id: number; x: number; y: number } | null>(null);
   const swiped = useRef(false);
   const timers = useRef<number[]>([]);
@@ -218,6 +251,13 @@ function useSwipeStep(input: {
   function slideTo(step: 'next' | 'previous' | null): boolean {
     const stepTo = step === 'next' ? onNext : step === 'previous' ? onPrevious : undefined;
     if (!step || !stepTo) return false;
+    if (swap) {
+      // The next photo comes in from the side the swipe came from.
+      incoming.current = step === 'next' ? viewportWidth : -viewportWidth;
+      setSlideMs(SWIPE_IN_FAST_MS);
+      swap(stepTo);
+      return true;
+    }
     if (prefersReducedMotion()) {
       setOffset(0);
       stepTo();
@@ -226,6 +266,7 @@ function useSwipeStep(input: {
     // Swiping left (next) sends the photo off the left; the new one
     // comes in from the right, and the reverse for previous.
     const away = step === 'next' ? -viewportWidth : viewportWidth;
+    setSlideMs(SWIPE_ANIMATION_MS);
     setAnimating(true);
     setOffset(away);
     later(SWIPE_ANIMATION_MS, () => {
@@ -249,7 +290,7 @@ function useSwipeStep(input: {
     return was;
   };
 
-  return { offset, animating, handlers, reset, slideTo, consumeClick };
+  return { offset, animating, slideMs, handlers, reset, slideTo, consumeClick };
 }
 
 /**
@@ -496,15 +537,22 @@ export function FocusedPhotoLightbox(
     curatorFrame,
     frame,
     sourceAlbum,
+    viewAsGuest,
     onEdit,
     onImageError,
+    pickUp,
+    review,
   } = props;
 
   const [pickerMode, setPickerMode] = useState<'feature' | 'frame' | null>(null);
+  // The photo menu (details and actions) stays open while stepping through photos.
+  const [menuOpen, setMenuOpen] = useState(false);
   const framePickerOpen = pickerMode !== null;
   const setFramePickerOpen = (open: boolean) => {
     if (!open) setPickerMode(null);
   };
+  // Set once the swipe and pick-up below exist; the keys step through it.
+  const stepToRef = useRef<(step: 'next' | 'previous') => void>(() => {});
   // A different photo starts with the picker closed.
   useEffect(() => setPickerMode(null), [photo.id]);
 
@@ -528,6 +576,13 @@ export function FocusedPhotoLightbox(
         }
         return;
       }
+      if (event.key === 'Escape' && menuOpen) {
+        // Escape dismisses the menu first, then the photo.
+        event.preventDefault();
+        event.stopPropagation();
+        setMenuOpen(false);
+        return;
+      }
       if ((event.key === 'r' || event.key === 'R') && curatorAction && !curatorAction.pending) {
         event.preventDefault();
         curatorAction.onRun();
@@ -544,12 +599,27 @@ export function FocusedPhotoLightbox(
       } else if ((event.key === 'e' || event.key === 'E') && onEdit) {
         event.preventDefault();
         onEdit();
+      } else if ((event.key === 'd' || event.key === 'D') && review && !review.pending) {
+        event.preventDefault();
+        if (review.queue) review.onDone();
+        else review.onToggleProcessed();
+      } else if ((event.key === 't' || event.key === 'T') && review) {
+        event.preventDefault();
+        review.onAutoStraighten();
+      } else if (event.key === 'i' || event.key === 'I') {
+        event.preventDefault();
+        setMenuOpen((open) => !open);
+      } else if (event.key === 'Escape' && pickUp) {
+        // Hung back on the wall rather than the lightbox's own fade.
+        event.preventDefault();
+        event.stopPropagation();
+        lifted.close();
       } else if (event.key === 'ArrowRight' && onNext) {
         event.preventDefault();
-        onNext();
+        stepToRef.current('next');
       } else if (event.key === 'ArrowLeft' && onPrevious) {
         event.preventDefault();
-        onPrevious();
+        stepToRef.current('previous');
       }
     }
     window.addEventListener('keydown', onKeyDown, true);
@@ -560,10 +630,169 @@ export function FocusedPhotoLightbox(
     curatorPrivate,
     curatorStar,
     framePickerOpen,
+    menuOpen,
     onEdit,
     onNext,
     onPrevious,
+    pickUp,
+    review,
   ]);
+
+  // In the review queue the curator's buttons sit in the bar at the bottom;
+  // otherwise they're in the photo menu.
+  const inQueue = review?.queue !== undefined;
+  const hasCuratorButtons = Boolean(
+    curatorAction || curatorStar || curatorFeatured || curatorFrame || curatorPrivate || onEdit,
+  );
+  const curatorButtons = (
+    <>
+            {curatorStar && (
+              <button
+                type="button"
+                className="focused-photo__curate"
+                onClick={curatorStar.onToggle}
+                disabled={curatorStar.pending}
+                aria-pressed={curatorStar.starred}
+                data-testid="focused-photo-star"
+                data-starred={curatorStar.starred ? 'true' : 'false'}
+                title={
+                  curatorStar.starred
+                    ? 'Take this photo out of Favorites (S)'
+                    : 'Put this photo in Favorites (S)'
+                }
+              >
+                {curatorStar.starred ? '★ Unfavorite' : '☆ Favorite'}
+              </button>
+            )}
+            {curatorFeatured && (
+              <button
+                type="button"
+                className="focused-photo__curate"
+                onClick={() => setPickerMode('feature')}
+                disabled={curatorFeatured.pending}
+                aria-pressed={curatorFeatured.featured}
+                data-testid="focused-photo-featured"
+                data-featured={curatorFeatured.featured ? 'true' : 'false'}
+                title={
+                  curatorFeatured.featured
+                    ? 'This is the album’s centerpiece. Change its frame or unfeature it'
+                    : 'Make this the album’s centerpiece: shown large and framed at the album’s center'
+                }
+              >
+                {curatorFeatured.featured ? '◆ Featured' : 'Make featured'}
+              </button>
+            )}
+            {curatorFrame && (
+              <button
+                type="button"
+                className="focused-photo__curate"
+                onClick={() => setPickerMode('frame')}
+                disabled={curatorFrame.pending}
+                data-testid="focused-photo-frame-pick"
+                title="Pick the frame and mat this photo hangs in on a framed wall and in the photo view"
+              >
+                Frame
+              </button>
+            )}
+            {curatorPrivate && (
+              <button
+                type="button"
+                className="focused-photo__curate"
+                onClick={curatorPrivate.onToggle}
+                disabled={curatorPrivate.pending}
+                aria-pressed={curatorPrivate.private}
+                data-testid="focused-photo-private"
+                data-private={curatorPrivate.private ? 'true' : 'false'}
+                title={
+                  curatorPrivate.private
+                    ? 'Guests can’t see this photo. Click to show it to them again (P)'
+                    : 'Keep this photo from guests; it stays where it is (P)'
+                }
+              >
+                {curatorPrivate.private ? '🔒 Private' : 'Make private'}
+              </button>
+            )}
+            {onEdit && (
+              <button
+                type="button"
+                className="focused-photo__curate"
+                onClick={onEdit}
+                data-testid="focused-photo-edit"
+                title="Crop, straighten and adjust this photo; the original file is kept (E)"
+              >
+                Edit
+              </button>
+            )}
+            {curatorAction && (
+              <button
+                type="button"
+                className="focused-photo__curate"
+                onClick={curatorAction.onRun}
+                disabled={curatorAction.pending}
+                data-testid={`focused-photo-${curatorAction.kind === 'hide' ? 'hide' : 'restore'}`}
+                title={
+                  curatorAction.kind === 'hide'
+                    ? 'Hide: move this photo into the album’s _hidden folder; nothing is deleted (R)'
+                    : 'Move this photo back into its album (R)'
+                }
+              >
+                {curatorAction.kind === 'hide' ? 'Hide' : 'Restore'}
+              </button>
+            )}
+    </>
+  );
+
+  const reviewFlagChips = review?.flags.map((flag) => (
+    <span key={flag} className="focused-photo__review-flag" data-flag={flag}>
+      {flag === 'tilt' && review.tiltDeg !== undefined
+        ? `Crooked ${Math.abs(review.tiltDeg)}°`
+        : FLAG_LABELS[flag]}
+    </span>
+  ));
+  // Auto straighten and Flag, plus Mark processed outside the queue (the
+  // queue's own next button marks it there).
+  const reviewButtons = review && (
+    <>
+      <button
+        type="button"
+        className="focused-photo__curate"
+        onClick={review.onAutoStraighten}
+        data-testid="review-auto-straighten"
+        title="Open the editor with the photo straightened automatically; save to keep it (T)"
+      >
+        Auto straighten
+      </button>
+      <button
+        type="button"
+        className="focused-photo__curate"
+        onClick={review.onToggleFlag}
+        disabled={review.pending}
+        aria-pressed={review.flagged}
+        data-testid="review-flag"
+        title={review.flagged ? 'Take your flag off this photo' : 'Flag this photo for review'}
+      >
+        {review.flagged ? '⚑ Flagged' : '⚐ Flag'}
+      </button>
+      {!review.queue && (
+        <button
+          type="button"
+          className="focused-photo__curate"
+          onClick={review.onToggleProcessed}
+          disabled={review.pending}
+          aria-pressed={review.processed}
+          data-testid="review-processed"
+          data-processed={review.processed ? 'true' : 'false'}
+          title={
+            review.processed
+              ? 'Processed: it stays out of the review queue. Click to undo'
+              : 'Mark processed: you’ve seen it and it needs nothing more (D)'
+          }
+        >
+          {review.processed ? '✓ Processed' : 'Mark processed'}
+        </button>
+      )}
+    </>
+  );
 
   const slide = useMemo(
     () => buildFocusedPhotoLightboxSlide(photo, mediaSourceResolver),
@@ -583,26 +812,37 @@ export function FocusedPhotoLightbox(
     return () => window.removeEventListener('resize', syncViewport);
   }, []);
 
+  // Declared below; the swipe steps through it on a framed wall.
+  const liftedRef = useRef<ReturnType<typeof useFramePickUp> | null>(null);
   const swipe = useSwipeStep({
     photoId: photo.id,
     viewportWidth: viewportSize.width,
     onNext,
     onPrevious,
+    swap: pickUp ? (stepTo) => liftedRef.current?.swipe(stepTo) : undefined,
   });
 
   // With frames on, the photo view fits the framed photo; the photo sits
-  // inside its frame, uncropped.
+  // inside its frame, uncropped. A photo picked up off the wall keeps the
+  // frame's shape there, so it is the same frame all the way in and back.
+  const wallAspect = useMemo(
+    () => (pickUp ? pickUp.tileAspect(photo.id) : null),
+    [pickUp, photo.id],
+  );
   const framed = useMemo(() => {
     if (!frame) return null;
     const share = galleryMouldingRatio(frame.style);
-    const aspect = framedPhotoAspect(photo, share, frame.mat);
+    const aspect = wallAspect ?? framedPhotoAspect(photo, share, frame.mat);
     const size = computeFocusedPhotoRenderSize({
       viewport: viewportSize,
       photo: { width: aspect * 1000, height: 1000 },
     });
-    const geometry = galleryFrameGeometry({ x: 0, y: 0, ...size }, photo, share, frame.mat);
+    const rect = { x: 0, y: 0, ...size };
+    const geometry = wallAspect
+      ? tileFrameGeometry(rect, photo, { style: frame.style, mat: frame.mat, kind: frame.kind ?? 'gallery' })
+      : galleryFrameGeometry(rect, photo, share, frame.mat);
     return { size, geometry };
-  }, [frame, photo, viewportSize]);
+  }, [frame, photo, viewportSize, wallAspect]);
   const renderSize = useMemo(
     () =>
       framed?.size ??
@@ -614,6 +854,24 @@ export function FocusedPhotoLightbox(
   );
 
   const [slideElement, setSlideElement] = useState<HTMLDivElement | null>(null);
+  const [frameElement, setFrameElement] = useState<HTMLDivElement | null>(null);
+  const lifted = useFramePickUp({
+    pickUp,
+    photoId: photo.id,
+    frameElement,
+    slideElement,
+    renderSize,
+    onClose,
+  });
+  liftedRef.current = lifted;
+  // Buttons and arrow keys step as a swipe does: on a framed wall the next
+  // frame comes straight in while the last flies back to the wall.
+  const stepTo = (step: 'next' | 'previous') => {
+    if (pickUp) swipe.slideTo(step);
+    else if (step === 'next') onNext?.();
+    else onPrevious?.();
+  };
+  stepToRef.current = stepTo;
   const pinch = useLightboxPinchZoom({
     photoId: photo.id,
     frame: renderSize,
@@ -634,6 +892,7 @@ export function FocusedPhotoLightbox(
     if (zoomed) setWantsDetail(true);
   }, [zoomed]);
   const imageVariant = wantsDetail ? 'detail' : 'modal';
+  const thumbSrc = resolveWallMediaSource(photo, 'thumb', mediaSourceResolver);
   const imageSrc = wantsDetail
     ? resolveWallMediaSource(photo, 'detail', mediaSourceResolver)
     : slide.src;
@@ -671,6 +930,7 @@ export function FocusedPhotoLightbox(
     'data-testid': 'focused-photo-modal',
     'data-photo-id': photo.id,
     'data-focused-view-kind': 'lightbox',
+    ...(pickUp ? { 'data-lift-phase': lifted.phase } : {}),
   } as HTMLAttributes<HTMLDivElement>;
 
   return (
@@ -679,11 +939,12 @@ export function FocusedPhotoLightbox(
       close={onClose}
       index={0}
       slides={[slide]}
-      animation={{ fade: 180, swipe: 0 }}
+      // A picked-up frame brings its own way in and out.
+      animation={{ fade: pickUp ? 0 : 180, swipe: 0 }}
       carousel={{ finite: true, preload: 0, padding: 0, spacing: 0 }}
       controller={{
-        closeOnBackdropClick: true,
-        closeOnEscape: true,
+        closeOnBackdropClick: !pickUp,
+        closeOnEscape: !pickUp,
         disableSwipeNavigation: true,
       }}
       labels={{
@@ -707,16 +968,21 @@ export function FocusedPhotoLightbox(
               const swiped = swipe.consumeClick();
               const pinched = pinch.consumeClick();
               if (swiped || pinched) return;
-              if (event.target === event.currentTarget) onClose();
+              if (event.target !== event.currentTarget) return;
+              // A tap beside the photo dismisses the menu first.
+              if (menuOpen) setMenuOpen(false);
+              else lifted.close();
             }}
             {...gestureHandlers}
           >
             <div
               className="focused-photo__frame"
               data-testid="focused-photo-frame"
+              ref={setFrameElement}
               data-zoom={pinch.zoom.scale.toFixed(3)}
               data-frame={frame?.style}
               data-mat={frame?.mat}
+              data-lifted={pickUp && framed ? 'true' : undefined}
               style={{
                 width: renderSize.width,
                 height: renderSize.height,
@@ -729,10 +995,17 @@ export function FocusedPhotoLightbox(
                   : {}),
                 transform: frameTransform,
                 transition: swipe.animating && !zoomed
-                  ? `transform ${SWIPE_ANIMATION_MS}ms ease-out`
+                  ? `transform ${swipe.slideMs}ms ease-out`
                   : undefined,
               }}
             >
+              {pickUp && frame && framed && (
+                <FrameSides
+                  style={frame.style}
+                  moulding={framed.geometry.moulding}
+                  shortSide={Math.min(renderSize.width, renderSize.height)}
+                />
+              )}
               <img
                 className="focused-photo__img"
                 data-testid="focused-photo-image"
@@ -749,6 +1022,9 @@ export function FocusedPhotoLightbox(
                         top: framed.geometry.photo.y,
                         width: framed.geometry.photo.width,
                         height: framed.geometry.photo.height,
+                        // The wall's thumbnail (already cached) until the
+                        // sharper image loads, so the frame never shows empty.
+                        background: `url("${thumbSrc}") center / contain no-repeat`,
                       }
                     : undefined
                 }
@@ -761,7 +1037,7 @@ export function FocusedPhotoLightbox(
             <button
               type="button"
               className="focused-photo__nav focused-photo__nav--previous"
-              onClick={onPrevious}
+              onClick={() => stepTo('previous')}
               aria-label="Previous photo"
               data-testid="focused-photo-previous"
             >
@@ -773,7 +1049,7 @@ export function FocusedPhotoLightbox(
             <button
               type="button"
               className="focused-photo__nav focused-photo__nav--next"
-              onClick={onNext}
+              onClick={() => stepTo('next')}
               aria-label="Next photo"
               data-testid="focused-photo-next"
             >
@@ -782,117 +1058,79 @@ export function FocusedPhotoLightbox(
           ) : null,
         controls: () => (
           <>
-            {(curatorAction || curatorStar || curatorFeatured || curatorFrame || curatorPrivate || onEdit) && (
-              <div className="focused-photo__curator">
-                {curatorStar && (
-                  <button
-                    type="button"
-                    className="focused-photo__curate"
-                    onClick={curatorStar.onToggle}
-                    disabled={curatorStar.pending}
-                    aria-pressed={curatorStar.starred}
-                    data-testid="focused-photo-star"
-                    data-starred={curatorStar.starred ? 'true' : 'false'}
-                    title={
-                      curatorStar.starred
-                        ? 'Take this photo out of Favorites (S)'
-                        : 'Put this photo in Favorites (S)'
-                    }
-                  >
-                    {curatorStar.starred ? '★ Unfavorite' : '☆ Favorite'}
-                  </button>
-                )}
-                {curatorFeatured && (
-                  <button
-                    type="button"
-                    className="focused-photo__curate"
-                    onClick={() => setPickerMode('feature')}
-                    disabled={curatorFeatured.pending}
-                    aria-pressed={curatorFeatured.featured}
-                    data-testid="focused-photo-featured"
-                    data-featured={curatorFeatured.featured ? 'true' : 'false'}
-                    title={
-                      curatorFeatured.featured
-                        ? 'This is the album’s centerpiece. Change its frame or unfeature it'
-                        : 'Make this the album’s centerpiece: shown large and framed at the album’s center'
-                    }
-                  >
-                    {curatorFeatured.featured ? '◆ Featured' : 'Make featured'}
-                  </button>
-                )}
-                {curatorFrame && (
-                  <button
-                    type="button"
-                    className="focused-photo__curate"
-                    onClick={() => setPickerMode('frame')}
-                    disabled={curatorFrame.pending}
-                    data-testid="focused-photo-frame-pick"
-                    title="Pick the frame and mat this photo hangs in on a framed wall and in the photo view"
-                  >
-                    Frame
-                  </button>
-                )}
-                {curatorPrivate && (
-                  <button
-                    type="button"
-                    className="focused-photo__curate"
-                    onClick={curatorPrivate.onToggle}
-                    disabled={curatorPrivate.pending}
-                    aria-pressed={curatorPrivate.private}
-                    data-testid="focused-photo-private"
-                    data-private={curatorPrivate.private ? 'true' : 'false'}
-                    title={
-                      curatorPrivate.private
-                        ? 'Guests can’t see this photo. Click to show it to them again (P)'
-                        : 'Keep this photo from guests; it stays where it is (P)'
-                    }
-                  >
-                    {curatorPrivate.private ? '🔒 Private' : 'Make private'}
-                  </button>
-                )}
-                {onEdit && (
-                  <button
-                    type="button"
-                    className="focused-photo__curate"
-                    onClick={onEdit}
-                    data-testid="focused-photo-edit"
-                    title="Crop, straighten and adjust this photo; the original file is kept (E)"
-                  >
-                    Edit
-                  </button>
-                )}
-                {curatorAction && (
-                  <button
-                    type="button"
-                    className="focused-photo__curate"
-                    onClick={curatorAction.onRun}
-                    disabled={curatorAction.pending}
-                    data-testid={`focused-photo-${curatorAction.kind === 'hide' ? 'hide' : 'restore'}`}
-                    title={
-                      curatorAction.kind === 'hide'
-                        ? 'Hide: move this photo into the album’s _hidden folder; nothing is deleted (R)'
-                        : 'Move this photo back into its album (R)'
-                    }
-                  >
-                    {curatorAction.kind === 'hide' ? 'Hide' : 'Restore'}
-                  </button>
-                )}
-              </div>
-            )}
+            <PhotoMenu
+              open={menuOpen}
+              onToggle={() => setMenuOpen((open) => !open)}
+              photoId={photo.id}
+              viewAsGuest={viewAsGuest}
+              flags={!inQueue && review?.flags.length ? reviewFlagChips : null}
+              actions={
+                hasCuratorButtons || (review && !inQueue) ? (
+                  <>
+                    {!inQueue && curatorButtons}
+                    {review && !inQueue && reviewButtons}
+                  </>
+                ) : null
+              }
+            />
             <button
               autoFocus
               type="button"
               className="focused-photo__close"
-              onClick={onClose}
+              onClick={lifted.close}
               aria-label="Close focused photo"
               data-testid="focused-photo-close"
             >
               ×
             </button>
-            {sourceAlbum && (
+            {sourceAlbum && !inQueue && (
               <p className="focused-photo__album" data-testid="focused-photo-album">
                 From {sourceAlbum}
               </p>
+            )}
+            {review?.queue && (
+              <div
+                className="focused-photo__review"
+                data-testid="focused-photo-review"
+                data-queue="true"
+              >
+                <div className="focused-photo__review-row">
+                  <span className="focused-photo__review-count" data-testid="review-position">
+                    {review.queue.position} / {review.queue.total}
+                  </span>
+                  {reviewFlagChips}
+                  {sourceAlbum && (
+                    <span className="focused-photo__review-album" data-testid="focused-photo-album">
+                      From {sourceAlbum}
+                    </span>
+                  )}
+                  {review.processed && (
+                    <span className="focused-photo__review-done" data-testid="review-processed-mark">
+                      ✓ Processed
+                    </span>
+                  )}
+                </div>
+                <div className="focused-photo__review-row">
+                  {curatorButtons}
+                  {reviewButtons}
+                  <button
+                    type="button"
+                    className="focused-photo__curate focused-photo__review-next"
+                    onClick={review.onDone}
+                    disabled={review.pending}
+                    data-testid="review-done-next"
+                    title="Mark processed and go to the next photo (D)"
+                  >
+                    {review.queue.position < review.queue.total
+                      ? review.processed
+                        ? 'Next ›'
+                        : 'Processed · next ›'
+                      : review.processed
+                        ? 'Finish'
+                        : 'Processed · finish'}
+                  </button>
+                </div>
+              </div>
             )}
             {curatorFeatured && pickerMode === 'feature' && !curatorFeatured.replacing && (
               <FramePicker

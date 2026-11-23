@@ -1,8 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import type { PhotoQueryRecord } from '../../../../../shared/api/photos.js';
-import { buildWallLayout, fitScale, REFERENCE_FEATURED_BOX, scaleWallLayout } from '../useRadialWallLayout.js';
-import { REFERENCE_VIEWPORT, REFERENCE_WORLD_WIDTH } from '../worldWidth.js';
-import { FEATURED_VIEWPORT_SHARE } from '../featuredGeometry.js';
+import { fitScale, REFERENCE_FEATURED_BOX, scaleWallLayout } from '../useRadialWallLayout.js';
+import { buildWallLayout } from '../../layout/wallLayout.js';
+import { REFERENCE_VIEWPORT, REFERENCE_WORLD_WIDTH } from '../../layout/worldWidth.js';
+import { FEATURED_VIEWPORT_SHARE } from '../../layout/featuredGeometry.js';
 
 function photo(index: number, width: number, height: number): PhotoQueryRecord {
   return {

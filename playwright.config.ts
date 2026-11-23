@@ -57,6 +57,7 @@ export default defineConfig({
         '**/media-diagnostics.spec.ts',
         '**/mobile-pinch-zoom.spec.ts',
         '**/mobile-wall-gestures.spec.ts',
+        '**/photo-hall-touch.spec.ts',
         '**/single-stream-wrap-continuity.spec.ts',
         '**/zoom-detail-tiers.spec.ts',
       ],

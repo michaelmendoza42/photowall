@@ -1,5 +1,5 @@
 # Photo Library Source and Runtime
-Last edited: 2026-10-22
+Last edited: 2026-11-20
 Status: Active
 Scope: Docker runtime, configurable photo-library root, trusted-LAN deployment model, and filesystem discovery assumptions
 Related files: `../../README.md`, `../product/photo-wall-experience.md`, `../glossary.md`
@@ -8,7 +8,7 @@ This note records the current technical shape the project should preserve while 
 
 ## Context
 
-The intended runtime is Docker. The app operates against one configured host photo library exposed to the container as a read-only mount, unless the curator is allowed to hide photos (see below); the current operator deployment points at `/mnt/sigma/Files/users/michael/Projects/Photography`. Mutable application state (snapshots and derivative image cache) belongs on a separate writable mount, not on the photo library mount. Curation state (album display settings, the default view, the photo-move log, light-edit recipes and share links) lives in its own curation folder, by default `<data root>/curation`.
+The intended runtime is Docker. The app operates against one configured host photo library exposed to the container as a read-only mount, unless the curator is allowed to hide photos (see below); the current operator deployment points at `/path/to/Photography`. Mutable application state (snapshots and derivative image cache) belongs on a separate writable mount, not on the photo library mount. Curation state (album display settings, the default view, the photo-move log, light-edit recipes and share links) lives in its own curation folder, by default `<data root>/curation`.
 
 The MVP is explicitly a trusted-LAN-only app: it is intended to run on the operator's home network without accounts or internet exposure. The one auth boundary is the curator PIN.
 
@@ -16,8 +16,9 @@ The MVP is explicitly a trusted-LAN-only app: it is intended to run on the opera
 
 - The intended deployment and local runtime model is Docker / Docker Compose.
 - The container mounts the source photo library as a read-only path (e.g. `/photos:ro`) and a writable application-data path (e.g. `/data`) for snapshots and derivative image cache.
-- Curation is on once a curator PIN exists: chosen on `/curate` (stored scrypt-hashed as `curator-pin` in the curation folder) or, overriding that, set as `PHOTO_WALL_CURATOR_PIN`. Choosing it in the browser needs the one-time `setup-code`, which the server writes to the curation folder and prints in its startup log while no PIN exists. To start over, delete `curator-pin` and restart. Its state lives in the curation folder (`PHOTO_WALL_CURATION_ROOT`, default `<data root>/curation`), which must stay outside the library root. Unlike the snapshot and cache, it can't be rebuilt, so clearing the data root must keep it. Servers that share it (native dev and Docker use the same folder by default) re-read `albums.json` when it changes and before every change, so neither undoes the other's edits.
-- The app writes inside the library only to hide or restore a photo, and only when the library mount is writable (checked at startup) and `PHOTO_WALL_LIBRARY_WRITES` isn't set to `false`. A move is a plain rename between an album and its `_hidden` folder, together with the photo's companion files; the app never deletes, copies-then-deletes, or overwrites a file, refuses a move that would cross disks (`EXDEV`), and appends every move to `moves.log` in the curation folder. A move updates the snapshot in place instead of needing a rescan.
+- Curation is on once a curator PIN exists: chosen on `/curate` (stored scrypt-hashed as `curator-pin` in the curation folder) or, overriding that, set as `PHOTO_WALL_CURATOR_PIN`. Choosing it in the browser needs the one-time `setup-code`, which the server writes to the curation folder and prints in its startup log while no PIN exists. To start over, delete `curator-pin` and restart. Its state lives in the curation folder (`PHOTO_WALL_CURATION_ROOT`, default `<data root>/curation`), which must stay outside the library root. Unlike the snapshot and cache, it can't be rebuilt, so clearing the data root must keep it. Curation is one SQLite database there, `curation.db`, written in transactions, so two processes on the same folder never undo each other's changes; production keeps its own folder, separate from dev's. On the first start with a folder that has no `curation.db`, the server copies the older JSON files into `backups/pre-sqlite-*`, imports them, and leaves them in place (`npm run curation:migrate` reports what it would carry over).
+- The app writes inside the library only to hide or restore a photo, and only when the library mount is writable (checked at startup) and `PHOTO_WALL_LIBRARY_WRITES` isn't set to `false`. A move is a plain rename between an album and its `_hidden` folder, together with the photo's companion files; the app never deletes, copies-then-deletes, or overwrites a file, refuses a move that would cross disks (`EXDEV`), and appends every move to `moves.log` in the curation folder. A move updates the snapshot in place instead of needing a rescan, and the photo keeps its id.
+- Every photo has a permanent id in curation's photo registry, and every curation record is keyed by it. A scan that finds a file at a new path (an album renamed or reorganized on disk) matches it to the photo that went missing, by name and size or by a unique size and modified time, so its curation follows; a folder whose photos all moved to one new folder carries its album settings and the share links naming it along. A photo whose file disappears stays registered and gets its id back if the file returns.
 - Configuration should point at one photo-library root rather than requiring many per-folder source entries.
 - The active library root may be updated from the app at runtime, but the entered path must still be meaningful from the server/container's filesystem perspective rather than the browser client's local path namespace.
 - The system should scan that configured root recursively to discover subfolders and photos.
@@ -60,6 +61,9 @@ The MVP is explicitly a trusted-LAN-only app: it is intended to run on the opera
 
 ## Changelog
 
+### 2026-11-20
+- Curation moved into `curation.db`, keyed by permanent photo ids; scans match moved files and folders, which replaces `curation:reconcile` for folders that use the database. The runtime needs Node 22.13 or later (built-in `node:sqlite`).
+
 ### 2026-11-01 (light editing)
 - Light edits are stored as recipes (`edits.json`, logged in `edits.log`) in the curation folder and applied when the server renders derivatives; edited derivatives get their own cache keys, unedited ones keep theirs. Editing never writes to the library.
 
@@ -77,7 +81,7 @@ The MVP is explicitly a trusted-LAN-only app: it is intended to run on the opera
 - Added the bounded server/browser media-diagnostics boundary and its privacy constraints.
 
 ### 2026-07-16
-- Recorded `/mnt/sigma/Files/users/michael/Projects/Photography` as the current operator deployment's host photo-library root.
+- Recorded `/path/to/Photography` as the current operator deployment's host photo-library root.
 
 ### 2026-06-10
 - Clarified that the Pixi-first wall is now the only supported wall implementation path, with single-stream and grouped browsing treated as layout modes rather than renderer choices.

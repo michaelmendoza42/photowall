@@ -1,12 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { LibraryFacetsResponse } from '../../../../shared/api/library.js';
 import {
-  RANDOM_FRAME_POOLS,
   WALL_SPACINGS,
   type AlbumCurationResponse,
-  type RandomFramePool,
   type CurationSessionResponse,
-  type WallDisplaySettings,
   type WallSpacing,
 } from '../../../../shared/api/curation.js';
 import {
@@ -34,25 +31,13 @@ export interface CurationControls {
   /** First-time setup: choose the PIN, proving access with the setup code. */
   onChoosePin: (pin: string, code: string) => void;
   onLogout: () => void;
-  /** Set or change the VIP PIN; null turns authorized guests off. */
-  onSetVipPin: (pin: string | null) => void;
-  vipPinPending?: boolean;
   onSetDisplay: (folder: string, onDisplay: boolean) => void;
   onToggleDefault: (folder: string) => void;
   /** Add the Starred album to the default view, or take it out. */
   onToggleDefaultStarred: () => void;
-  onRescan: () => void;
-  /** Play the walk-in intro again, ending on the current view (for tuning it). */
-  onReplayIntro: () => void;
-  /** The wall shows what guests see; curator tools keep working. */
-  previewAsGuest: boolean;
-  onPreviewAsGuestChange: (on: boolean) => void;
   /** Show a PIN form: the curator's on /curate, the VIP PIN on /vip. */
   pinEntry: 'curator' | 'vip' | null;
   loginPending?: boolean;
-  rescanPending?: boolean;
-  /** Save the defaults every visitor's wall and photo view start from. */
-  onSetDisplayDefaults: (display: Partial<WallDisplaySettings>) => void;
 }
 
 /** This viewer's wall spacing and photo-view frames. */
@@ -73,13 +58,7 @@ const SPACING_LABELS: Record<WallSpacing, string> = {
   framed: 'Frames',
 };
 
-const RANDOM_FRAME_LABELS: Record<RandomFramePool, string> = {
-  standard: 'Standard',
-  fancy: 'Fancy',
-  both: 'Both',
-};
-
-function SpacingChoice(props: {
+export function SpacingChoice(props: {
   value: WallSpacing;
   onChange: (spacing: WallSpacing) => void;
   testIdPrefix: string;
@@ -140,16 +119,11 @@ export function ControlsPanel(props: ControlsPanelProps): JSX.Element {
 
   const [pin, setPin] = useState('');
   const [setupCode, setSetupCode] = useState('');
-  const [vipPin, setVipPin] = useState('');
   const vipEntry = curation.pinEntry === 'vip';
   const choosingPin = curation.session !== null && !curation.session.enabled && !vipEntry;
   const isCurator = curation.session?.curator === true;
   const isVip = curation.session?.vip === true;
   const albums = isCurator ? curation.albums : null;
-  // The default's checkbox answers at once; the saved value catches up.
-  const savedDefaultFrames = curation.session?.display.lightboxFrames ?? false;
-  const [defaultFrames, setDefaultFrames] = useState(savedDefaultFrames);
-  useEffect(() => setDefaultFrames(savedDefaultFrames), [savedDefaultFrames]);
 
   const folderTree = useMemo(
     () => (facets ? buildFolderTree(facets.folders) : []),
@@ -229,13 +203,6 @@ export function ControlsPanel(props: ControlsPanelProps): JSX.Element {
       curation.onLogin(trimmed);
     }
     setPin('');
-  }
-
-  function handleSetVipPin(): void {
-    const trimmed = vipPin.trim();
-    if (trimmed.length < 4) return;
-    curation.onSetVipPin(trimmed);
-    setVipPin('');
   }
 
   const curatorTools: CuratorTreeTools | null = displayStates
@@ -489,135 +456,13 @@ export function ControlsPanel(props: ControlsPanelProps): JSX.Element {
           )}
 
           {curation.session &&
-            (isCurator || (curation.pinEntry !== null && !(vipEntry && isVip))) && (
+            !isCurator &&
+            curation.pinEntry !== null &&
+            !(vipEntry && isVip) && (
             <section className="controls__section" data-testid="controls-curation">
               <header className="controls__section-header">
-                <h3 className="controls__section-title">
-                  {vipEntry && !isCurator ? 'VIP' : 'Curator'}
-                </h3>
-                {isCurator && (
-                  <button
-                    type="button"
-                    className="controls__link"
-                    data-testid="controls-curator-logout"
-                    onClick={curation.onLogout}
-                  >
-                    Lock
-                  </button>
-                )}
+                <h3 className="controls__section-title">{vipEntry ? 'VIP' : 'Curator'}</h3>
               </header>
-              {isCurator && curation.session.enabled ? (
-                <>
-                  <p className="controls__hint">
-                    {curation.session.libraryWrites
-                      ? 'Hidden photos move into a _hidden folder inside their album; nothing is deleted.'
-                      : 'Hiding photos is off here: the library folder isn’t writable.'}
-                  </p>
-                  <p className="controls__hint">Everyone’s wall starts like this:</p>
-                  <SpacingChoice
-                    value={curation.session.display.spacing}
-                    onChange={(spacing) => curation.onSetDisplayDefaults({ spacing })}
-                    testIdPrefix="controls-default-spacing"
-                    label="Default wall spacing"
-                  />
-                  <label className="controls__toggle">
-                    <input
-                      type="checkbox"
-                      data-testid="controls-default-lightbox-frames"
-                      checked={defaultFrames}
-                      onChange={(e) => {
-                        setDefaultFrames(e.target.checked);
-                        curation.onSetDisplayDefaults({ lightboxFrames: e.target.checked });
-                      }}
-                    />
-                    <span>Frames in photo view by default</span>
-                  </label>
-                  <p className="controls__hint">Random frames come from:</p>
-                  <div className="controls__segmented" role="radiogroup" aria-label="Random frames">
-                    {RANDOM_FRAME_POOLS.map((pool) => (
-                      <button
-                        key={pool}
-                        type="button"
-                        role="radio"
-                        aria-checked={curation.session?.display.randomFrames === pool}
-                        className="controls__segment"
-                        data-testid={`controls-random-frames-${pool}`}
-                        onClick={() => curation.onSetDisplayDefaults({ randomFrames: pool })}
-                      >
-                        {RANDOM_FRAME_LABELS[pool]}
-                      </button>
-                    ))}
-                  </div>
-                  <label className="controls__toggle">
-                    <input
-                      type="checkbox"
-                      data-testid="controls-preview-guest"
-                      checked={curation.previewAsGuest}
-                      onChange={(e) => curation.onPreviewAsGuestChange(e.target.checked)}
-                    />
-                    <span>Preview as guest</span>
-                  </label>
-                  <p className="controls__hint" data-testid="controls-vip-pin-status">
-                    {curation.session.vipPinSet
-                      ? 'VIP PIN is on: guests who enter it at /vip see private photos. Changing it signs them all out.'
-                      : 'Set a VIP PIN to let guests who enter it at /vip see private photos.'}
-                  </p>
-                  <div className="controls__create">
-                    <input
-                      type="password"
-                      className="controls__create-input"
-                      data-testid="controls-vip-pin"
-                      name="controls-vip-pin"
-                      aria-label={curation.session.vipPinSet ? 'New VIP PIN' : 'VIP PIN'}
-                      placeholder={curation.session.vipPinSet ? 'New VIP PIN' : 'VIP PIN'}
-                      autoComplete="new-password"
-                      value={vipPin}
-                      onChange={(e) => setVipPin(e.target.value)}
-                      onKeyDown={(e) => {
-                        if (e.key === 'Enter') handleSetVipPin();
-                      }}
-                    />
-                    <button
-                      type="button"
-                      className="controls__create-button"
-                      data-testid="controls-vip-pin-set"
-                      onClick={handleSetVipPin}
-                      disabled={vipPin.trim().length < 4 || curation.vipPinPending}
-                    >
-                      {curation.session.vipPinSet ? 'Change' : 'Set'}
-                    </button>
-                  </div>
-                  {curation.session.vipPinSet && (
-                    <button
-                      type="button"
-                      className="controls__link"
-                      data-testid="controls-vip-pin-off"
-                      onClick={() => curation.onSetVipPin(null)}
-                      disabled={curation.vipPinPending}
-                    >
-                      Turn off VIP PIN
-                    </button>
-                  )}
-                  <button
-                    type="button"
-                    className="controls__link"
-                    data-testid="controls-rescan"
-                    onClick={curation.onRescan}
-                    disabled={curation.rescanPending}
-                  >
-                    Rescan library
-                  </button>
-                  <p className="controls__hint">Debug</p>
-                  <button
-                    type="button"
-                    className="controls__link"
-                    data-testid="controls-replay-intro"
-                    onClick={curation.onReplayIntro}
-                  >
-                    Replay intro
-                  </button>
-                </>
-              ) : (
                 <>
                 {choosingPin && (
                   <>
@@ -668,7 +513,6 @@ export function ControlsPanel(props: ControlsPanelProps): JSX.Element {
                   </button>
                 </div>
                 </>
-              )}
             </section>
           )}
         </section>

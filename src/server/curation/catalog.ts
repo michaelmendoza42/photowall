@@ -4,6 +4,7 @@ import { buildFolderFacets, buildYearFacets } from '../scanner/walk.js';
 import type { PersistedSnapshot } from '../snapshots/schema.js';
 import type { AlbumSettings } from './storage.js';
 import type { EditedPhotoRecord } from './edits.js';
+import type { PhotoReviewState } from '../../shared/api/review.js';
 
 /** `vip` is an authorized guest: a viewer who also sees private photos. */
 export type CurationRole = 'curator' | 'vip' | 'viewer';
@@ -20,6 +21,8 @@ export type CatalogPhoto = EditedPhotoRecord & {
   private?: boolean;
   featured?: boolean;
   frame?: PhotoFrame;
+  /** Curator-only review flags and processed state. */
+  review?: PhotoReviewState;
 };
 
 export interface Catalog {
@@ -44,32 +47,34 @@ export function buildCatalog(input: {
   /** null when curation is off. */
   settings: AlbumSettings | null;
   role: CurationRole;
-  /** Paths of starred photos; ignored when curation is off. */
-  starredPaths?: ReadonlySet<string>;
-  /** Paths of private photos, which guests never see; ignored when curation is off. */
-  privatePaths?: ReadonlySet<string>;
-  /** Paths of featured photos, one per album; ignored when curation is off. */
-  featuredPaths?: ReadonlySet<string>;
-  /** Frames and mats the curator picked, by path; ignored when curation is off. */
+  /** Ids of starred photos; ignored when curation is off. */
+  starredIds?: ReadonlySet<string>;
+  /** Ids of private photos, which guests never see; ignored when curation is off. */
+  privateIds?: ReadonlySet<string>;
+  /** Ids of featured photos, one per album; ignored when curation is off. */
+  featuredIds?: ReadonlySet<string>;
+  /** Frames and mats the curator picked, by photo id; ignored when curation is off. */
   photoFrames?: ReadonlyMap<string, PhotoFrame>;
+  /** A photo's review state; only the curator's catalog carries it. */
+  reviewFor?: (photo: CatalogPhoto) => PhotoReviewState | undefined;
 }): Catalog {
   const { settings, role } = input;
   const none = new Set<string>();
-  const starredPaths = settings ? (input.starredPaths ?? none) : none;
-  const privatePaths = settings ? (input.privatePaths ?? none) : none;
-  const featuredPaths = settings ? (input.featuredPaths ?? none) : none;
+  const starredIds = settings ? (input.starredIds ?? none) : none;
+  const privateIds = settings ? (input.privateIds ?? none) : none;
+  const featuredIds = settings ? (input.featuredIds ?? none) : none;
   const photoFrames = settings ? (input.photoFrames ?? new Map<string, PhotoFrame>()) : new Map<string, PhotoFrame>();
   const all: readonly CatalogPhoto[] =
-    starredPaths.size === 0 &&
-    privatePaths.size === 0 &&
-    featuredPaths.size === 0 &&
+    starredIds.size === 0 &&
+    privateIds.size === 0 &&
+    featuredIds.size === 0 &&
     photoFrames.size === 0
       ? input.snapshot.photos
       : input.snapshot.photos.map((photo) => {
-          const starred = starredPaths.has(photo.relativePath);
-          const isPrivate = privatePaths.has(photo.relativePath);
-          const featured = featuredPaths.has(photo.relativePath);
-          const frame = photoFrames.get(photo.relativePath);
+          const starred = starredIds.has(photo.id);
+          const isPrivate = privateIds.has(photo.id);
+          const featured = featuredIds.has(photo.id);
+          const frame = photoFrames.get(photo.id);
           if (!starred && !isPrivate && !featured && !frame) return photo;
           return {
             ...photo,
@@ -88,11 +93,19 @@ export function buildCatalog(input: {
       (seesPrivate || photo.private !== true),
   );
   if (curator) {
+    const reviewFor = input.reviewFor;
+    const reviewed = reviewFor
+      ? all.map((photo) => {
+          const review = reviewFor(photo);
+          return review ? { ...photo, review } : photo;
+        })
+      : all;
+    const reviewedById = new Map(reviewed.map((photo) => [photo.id, photo]));
     return {
-      photos: all,
-      starred,
-      ids: new Set(all.map((photo) => photo.id)),
-      byId: new Map(all.map((photo) => [photo.id, photo])),
+      photos: reviewed,
+      starred: starred.map((photo) => reviewedById.get(photo.id) ?? photo),
+      ids: new Set(reviewedById.keys()),
+      byId: reviewedById,
       folders: input.snapshot.folders,
       years: input.snapshot.years,
     };

@@ -1,5 +1,4 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
-import { z } from 'zod';
 import {
   CURATION_ALBUM_DISPLAY_PATH,
   CURATION_ALBUMS_PATH,
@@ -22,6 +21,19 @@ import {
   type FrameChoice,
   type PhotoFeaturedConflictResponse,
   type PhotoMoveResponse,
+  AlbumDisplayUpdateRequestSchema,
+  ChoosePinRequestSchema,
+  CurationLoginRequestSchema,
+  DefaultViewUpdateRequestSchema,
+  DisplayDefaultsRequestSchema,
+  PhotoFeaturedRequestSchema,
+  PhotoFrameRequestSchema,
+  PhotoParamsSchema,
+  PhotoPrivateRequestSchema,
+  PhotoStarRequestSchema,
+  ShareCreateRequestSchema,
+  ShareParamsSchema,
+  VipPinRequestSchema,
 } from '../../shared/api/curation.js';
 import type { LibraryService } from '../snapshots/library-service.js';
 import { toQueryRecord } from '../query/photos.js';
@@ -30,46 +42,13 @@ import {
   PhotoMoveError,
   type CurationService,
 } from '../curation/service.js';
-import { ShareCreateSchema, type ShareService } from '../curation/shares.js';
+import type { ShareService } from '../curation/shares.js';
+import { logoutCookies, roleOf, sessionCookie } from './curation-role.js';
 import type { AlbumSettings } from '../curation/storage.js';
-import { PhotoEditSchema } from '../curation/edits.js';
 import type { PhotoEditResponse } from '../../shared/api/curation.js';
-import type { PhotoCameraResponse } from '../../shared/api/edits.js';
+import { PhotoEditRequestSchema, type PhotoCameraResponse } from '../../shared/api/edits.js';
 import { readFocal35 } from '../media/camera-info.js';
 import { resolveSafeSourcePath } from '../media/source-resolver.js';
-
-const FolderSchema = z.string().max(1024).regex(FOLDER_PATH_PATTERN);
-const LoginSchema = z.object({ pin: z.string().min(1).max(256) });
-const VipPinSchema = z.object({ pin: z.string().trim().min(4).max(256) });
-const ChoosePinSchema = z.object({
-  pin: z.string().trim().min(4).max(256),
-  code: z.string().min(1).max(64),
-});
-const DisplaySchema = z.object({ folder: FolderSchema, onDisplay: z.boolean() });
-const DefaultViewSchema = z.object({
-  folders: z.array(FolderSchema).max(256),
-  starred: z.boolean().optional(),
-});
-const StarSchema = z.object({ starred: z.boolean() });
-const PrivateSchema = z.object({ private: z.boolean() });
-const FrameChoiceSchema = z.enum(FRAME_CHOICES as [FrameChoice, ...FrameChoice[]]);
-const FrameSchema = z.object({ frame: FrameChoiceSchema, mat: z.enum(FRAME_MATS) });
-const DisplayDefaultsSchema = z
-  .object({
-    spacing: z.enum(WALL_SPACINGS),
-    lightboxFrames: z.boolean(),
-    randomFrames: z.enum(RANDOM_FRAME_POOLS),
-  })
-  .partial();
-const FeaturedSchema = z.object({
-  featured: z.boolean(),
-  replace: z.boolean().optional(),
-  frame: FrameChoiceSchema.optional(),
-  mat: z.enum(FRAME_MATS).optional(),
-});
-const PhotoParamsSchema = z.object({ photoId: z.string().regex(/^[0-9a-f]{1,64}$/) });
-const EditBodySchema = z.object({ edit: PhotoEditSchema });
-const ShareParamsSchema = z.object({ id: z.string().min(1).max(64) });
 
 /** Pause before answering a wrong PIN, to slow down guessing. */
 const WRONG_PIN_DELAY_MS = 500;
@@ -79,14 +58,15 @@ export async function registerCurationRoutes(
   deps: { curation: CurationService; library: LibraryService; shares: ShareService },
 ): Promise<void> {
   const { curation, library, shares } = deps;
+  const auth = curation.auth;
 
   const sessionView = (request: FastifyRequest): CurationSessionResponse => {
-    const role = curation.roleOf(request);
+    const role = roleOf(auth, request);
     return {
       enabled: curation.enabled,
       curator: role === 'curator',
       vip: role === 'vip',
-      vipPinSet: role === 'curator' && curation.vipPinSet,
+      vipPinSet: role === 'curator' && auth.vipPinSet,
       libraryWrites: curation.libraryWrites,
       display: curation.getSettings()?.display ?? DEFAULT_WALL_DISPLAY,
     };
@@ -98,7 +78,7 @@ export async function registerCurationRoutes(
       sendError(reply, 404, { error: 'curation_disabled' });
       return false;
     }
-    if (curation.roleOf(request) !== 'curator') {
+    if (roleOf(auth, request) !== 'curator') {
       sendError(reply, 403, { error: 'curator_required' });
       return false;
     }
@@ -109,18 +89,18 @@ export async function registerCurationRoutes(
 
   app.post(CURATION_SESSION_PATH, async (request, reply) => {
     if (!curation.enabled) return sendError(reply, 404, { error: 'curation_disabled' });
-    const body = LoginSchema.safeParse(request.body);
-    const session = body.success ? await curation.login(body.data.pin) : null;
+    const body = CurationLoginRequestSchema.safeParse(request.body);
+    const session = body.success ? await auth.login(body.data.pin) : null;
     if (!session) {
       await new Promise((resolve) => setTimeout(resolve, WRONG_PIN_DELAY_MS));
       return sendError(reply, 401, { error: 'pin_invalid' });
     }
-    reply.header('Set-Cookie', session.cookie);
+    reply.header('Set-Cookie', sessionCookie(session.role, session.token));
     return {
       enabled: true,
       curator: session.role === 'curator',
       vip: session.role === 'vip',
-      vipPinSet: session.role === 'curator' && curation.vipPinSet,
+      vipPinSet: session.role === 'curator' && auth.vipPinSet,
       libraryWrites: curation.libraryWrites,
       display: curation.getSettings()?.display ?? DEFAULT_WALL_DISPLAY,
     } satisfies CurationSessionResponse;
@@ -128,16 +108,16 @@ export async function registerCurationRoutes(
 
   // First visit to /curate on a server without a PIN: choose one.
   app.post(CURATION_PIN_PATH, async (request, reply) => {
-    const body = ChoosePinSchema.safeParse(request.body);
+    const body = ChoosePinRequestSchema.safeParse(request.body);
     if (!body.success) return sendError(reply, 400, { error: 'pin_invalid' });
-    const cookie = await curation.choosePin(body.data.pin, body.data.code);
-    if (cookie === 'already_set') return sendError(reply, 409, { error: 'pin_already_set' });
-    if (cookie === 'code_invalid') {
+    const chosen = await auth.choosePin(body.data.pin, body.data.code);
+    if (chosen === 'already_set') return sendError(reply, 409, { error: 'pin_already_set' });
+    if (chosen === 'code_invalid') {
       await new Promise((resolve) => setTimeout(resolve, WRONG_PIN_DELAY_MS));
       return sendError(reply, 401, { error: 'setup_code_invalid' });
     }
     request.log.info('curator PIN chosen');
-    reply.header('Set-Cookie', cookie);
+    reply.header('Set-Cookie', sessionCookie('curator', chosen.token));
     return {
       enabled: true,
       curator: true,
@@ -149,16 +129,16 @@ export async function registerCurationRoutes(
   });
 
   app.delete(CURATION_SESSION_PATH, async (request, reply) => {
-    reply.header('Set-Cookie', curation.logoutCookies());
+    reply.header('Set-Cookie', logoutCookies());
     return { ...sessionView(request), curator: false, vip: false, vipPinSet: false };
   });
 
   // The VIP PIN: authorized guests enter it on /vip to see private photos.
   app.put(CURATION_VIP_PIN_PATH, async (request, reply) => {
     if (!requireCurator(request, reply)) return reply;
-    const body = VipPinSchema.safeParse(request.body);
+    const body = VipPinRequestSchema.safeParse(request.body);
     if (!body.success) return sendError(reply, 400, { error: 'vip_pin_invalid' });
-    const result = await curation.setVipPin(body.data.pin);
+    const result = await auth.setVipPin(body.data.pin);
     if (result === 'same_as_curator') {
       return sendError(reply, 409, {
         error: 'vip_pin_invalid',
@@ -171,7 +151,7 @@ export async function registerCurationRoutes(
 
   app.delete(CURATION_VIP_PIN_PATH, async (request, reply) => {
     if (!requireCurator(request, reply)) return reply;
-    await curation.clearVipPin();
+    await auth.clearVipPin();
     request.log.info('VIP PIN turned off');
     return sessionView(request);
   });
@@ -183,22 +163,22 @@ export async function registerCurationRoutes(
 
   app.put(CURATION_ALBUM_DISPLAY_PATH, async (request, reply) => {
     if (!requireCurator(request, reply)) return reply;
-    const body = DisplaySchema.safeParse(request.body);
+    const body = AlbumDisplayUpdateRequestSchema.safeParse(request.body);
     if (!body.success) return sendError(reply, 400, { error: 'folder_invalid' });
     return toAlbumResponse(await curation.setDisplay(body.data.folder, body.data.onDisplay));
   });
 
   app.put(CURATION_DEFAULT_VIEW_PATH, async (request, reply) => {
     if (!requireCurator(request, reply)) return reply;
-    const body = DefaultViewSchema.safeParse(request.body);
+    const body = DefaultViewUpdateRequestSchema.safeParse(request.body);
     if (!body.success) return sendError(reply, 400, { error: 'folder_invalid' });
     return toAlbumResponse(await curation.setDefaultView(body.data.folders, body.data.starred));
   });
 
   // Photo flags: star (Favorites) and private (never for guests).
   for (const [route, flag, schema] of [
-    ['star', 'starred', StarSchema],
-    ['private', 'private', PrivateSchema],
+    ['star', 'starred', PhotoStarRequestSchema],
+    ['private', 'private', PhotoPrivateRequestSchema],
   ] as const) {
     app.post(`/api/curation/photos/:photoId/${route}`, async (request, reply) => {
       if (!requireCurator(request, reply)) return reply;
@@ -221,7 +201,7 @@ export async function registerCurationRoutes(
   // The curator's defaults for wall spacing and photo-view frames.
   app.put(CURATION_DISPLAY_PATH, async (request, reply) => {
     if (!requireCurator(request, reply)) return reply;
-    const body = DisplayDefaultsSchema.safeParse(request.body);
+    const body = DisplayDefaultsRequestSchema.safeParse(request.body);
     if (!body.success) return sendError(reply, 400, { error: 'display_invalid' });
     return toAlbumResponse(await curation.setDisplayDefaults(body.data));
   });
@@ -230,7 +210,7 @@ export async function registerCurationRoutes(
   app.post('/api/curation/photos/:photoId/frame', async (request, reply) => {
     if (!requireCurator(request, reply)) return reply;
     const params = PhotoParamsSchema.safeParse(request.params);
-    const body = FrameSchema.safeParse(request.body);
+    const body = PhotoFrameRequestSchema.safeParse(request.body);
     if (!params.success) return sendError(reply, 404, { error: 'photo_not_found' });
     if (!body.success) return sendError(reply, 400, { error: 'frame_invalid' });
     try {
@@ -248,7 +228,7 @@ export async function registerCurationRoutes(
   app.post('/api/curation/photos/:photoId/featured', async (request, reply) => {
     if (!requireCurator(request, reply)) return reply;
     const params = PhotoParamsSchema.safeParse(request.params);
-    const body = FeaturedSchema.safeParse(request.body);
+    const body = PhotoFeaturedRequestSchema.safeParse(request.body);
     if (!params.success) return sendError(reply, 404, { error: 'photo_not_found' });
     if (!body.success) return sendError(reply, 400, { error: 'photo_not_found' });
     let result: Awaited<ReturnType<typeof curation.setFeatured>>;
@@ -309,7 +289,7 @@ export async function registerCurationRoutes(
     if (!requireCurator(request, reply)) return reply;
     const params = PhotoParamsSchema.safeParse(request.params);
     if (!params.success) return sendError(reply, 404, { error: 'photo_not_found' });
-    const body = EditBodySchema.safeParse(request.body);
+    const body = PhotoEditRequestSchema.safeParse(request.body);
     if (!body.success) {
       return sendError(reply, 400, { error: 'edit_invalid', detail: body.error.message });
     }
@@ -355,7 +335,7 @@ export async function registerCurationRoutes(
   });
 
   app.post(SHARES_PATH, async (request, reply) => {
-    const body = ShareCreateSchema.safeParse(request.body);
+    const body = ShareCreateRequestSchema.safeParse(request.body);
     if (!body.success) return sendError(reply, 400, { error: 'share_invalid' });
     return shares.create(body.data);
   });

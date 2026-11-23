@@ -3,7 +3,7 @@ import type { LayoutOverscan } from '../../state/layout.js';
 import {
   packJustifiedRows,
   type PackerResult,
-} from './packer.js';
+} from '../layout/packer.js';
 import { wallTileZOrder, type PixiSceneTileInput } from './pixiScene.js';
 import {
   buildSingleStreamRenderWindow,

@@ -1,9 +1,7 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
-import { z } from 'zod';
 import {
-  PHOTOS_PAGE_DEFAULT_LIMIT,
-  PHOTOS_PAGE_MAX_LIMIT,
   PHOTOS_QUERY_PATH,
+  PhotosQuerySchema,
   type PhotosQueryResponse,
   type ResolvedPhotoFilters,
   type SnapshotChangedReason,
@@ -18,33 +16,10 @@ import {
 } from '../curation/catalog.js';
 import { decodeCursor, encodeCursor } from '../query/cursor.js';
 import { matchesFilters, slicePhotoPage } from '../query/photos.js';
-
-/**
- * Query-string contract for the paginated photo endpoint.
- *
- * Lists arrive as repeated query keys (e.g. `?year=2023&year=2024`).
- * `z.coerce.number` collapses to a single value when only one is sent
- * — `.preprocess` normalises both shapes into arrays before schema
- * validation.
- */
-const PhotosQuerySchema = z.object({
-  cursor: z.string().min(1).optional(),
-  limit: z.coerce
-    .number()
-    .int()
-    .min(1)
-    .max(PHOTOS_PAGE_MAX_LIMIT)
-    .default(PHOTOS_PAGE_DEFAULT_LIMIT),
-  year: z.preprocess(toArray, z.array(z.coerce.number().int())).optional(),
-  folder: z.preprocess(toArray, z.array(z.string())).optional(),
-  exclude: z.preprocess(toArray, z.array(z.string())).optional(),
-  starred: z.enum(['1', 'true']).optional(),
-});
-
-function toArray(value: unknown): unknown {
-  if (value === undefined || value === null) return [];
-  return Array.isArray(value) ? value : [value];
-}
+import { viewRoleOf } from './curation-role.js';
+import { albumLabel, type PhotoInfoResponse } from '../../shared/api/photoInfo.js';
+import { NO_CAMERA_DETAILS, readCameraDetails } from '../media/camera-info.js';
+import { resolveSafeSourcePath } from '../media/source-resolver.js';
 
 export async function registerPhotoRoutes(
   app: FastifyInstance,
@@ -70,7 +45,7 @@ export async function registerPhotoRoutes(
       const params = parsed.data;
 
       const snapshot = deps.library.getActiveSnapshot();
-      const catalog = deps.curation.catalogFor(deps.curation.viewRoleOf(request));
+      const catalog = deps.curation.catalogFor(viewRoleOf(deps.curation.auth, request));
       if (!snapshot || !catalog) {
         // No snapshot means there's nothing for a cursor to resume
         // against either, so failing fast is correct.
@@ -106,10 +81,17 @@ export async function registerPhotoRoutes(
           (deps.curation.getSettings()?.defaultStarred ?? false) && catalog.starred.length > 0,
       });
 
+      // Only the curator's own catalog carries review state to filter on.
+      const unprocessedOnly =
+        params.unprocessed !== undefined && viewRoleOf(deps.curation.auth, request) === 'curator';
+      const selection = resolved.starred
+        ? { photos: withStarred(catalog, resolved), filters: NO_FILTERS }
+        : { photos: catalog.photos, filters: resolved };
       const slice = slicePhotoPage({
-        ...(resolved.starred
-          ? { photos: withStarred(catalog, resolved), filters: NO_FILTERS }
-          : { photos: catalog.photos, filters: resolved }),
+        ...selection,
+        ...(unprocessedOnly
+          ? { photos: selection.photos.filter((photo) => photo.review?.processed !== true) }
+          : {}),
         afterRelativePath,
         afterId,
         limit: params.limit,
@@ -138,6 +120,28 @@ export async function registerPhotoRoutes(
       };
     },
   );
+
+  // The photo view's details panel. Only photos this visitor can see have
+  // details, and only the curator gets the location.
+  app.get(`${PHOTOS_QUERY_PATH}/:photoId/info`, async (request, reply) => {
+    const { photoId } = request.params as { photoId: string };
+    const role = viewRoleOf(deps.curation.auth, request);
+    const photo = deps.curation.catalogFor(role)?.byId.get(photoId);
+    const snapshot = deps.library.getActiveSnapshot();
+    if (!photo || !snapshot) return reply.code(404).send({ error: 'photo_not_found' });
+    const source = await resolveSafeSourcePath(snapshot, photoId);
+    const { location, ...camera } = source.ok
+      ? await readCameraDetails(source.absolutePath).catch(() => NO_CAMERA_DETAILS)
+      : NO_CAMERA_DETAILS;
+    return {
+      album: albumLabel(photo.directoryPath),
+      width: photo.width,
+      height: photo.height,
+      fileSize: photo.fileSize,
+      ...camera,
+      ...(role === 'curator' ? { location } : {}),
+    } satisfies PhotoInfoResponse;
+  });
 }
 
 function snapshotChanged(
@@ -158,7 +162,7 @@ function snapshotChanged(
  * the curator's default view (when there is one) rather than the whole
  * library.
  */
-function resolveFilters(input: {
+export function resolveFilters(input: {
   years: number[];
   folders: string[];
   excludeFolders: string[];
@@ -195,7 +199,7 @@ const NO_FILTERS: ResolvedPhotoFilters = { years: [], folders: [], excludeFolder
  * The Starred album plus whatever folders are picked, each photo once,
  * in library order. With only Starred picked, just the starred photos.
  */
-function withStarred(catalog: Catalog, filters: ResolvedPhotoFilters): CatalogPhoto[] {
+export function withStarred(catalog: Catalog, filters: ResolvedPhotoFilters): CatalogPhoto[] {
   const anyFolderRule = filters.years.length > 0 || filters.folders.length > 0;
   const picked = anyFolderRule
     ? catalog.photos.filter((photo) => matchesFilters(photo, filters))
@@ -209,4 +213,11 @@ function withStarred(catalog: Catalog, filters: ResolvedPhotoFilters): CatalogPh
 
 function dedupe<T>(values: T[]): T[] {
   return [...new Set(values)];
+}
+
+/** Every photo a resolved filter set selects from the catalog, in library order. */
+export function selectedPhotos(catalog: Catalog, filters: ResolvedPhotoFilters): CatalogPhoto[] {
+  return filters.starred
+    ? withStarred(catalog, filters)
+    : catalog.photos.filter((photo) => matchesFilters(photo, filters));
 }

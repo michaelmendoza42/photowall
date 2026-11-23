@@ -65,12 +65,18 @@ interface ServiceState {
  *    same in-flight promise (coalescing) so a manual rescan can never
  *    overlap with the startup rescan.
  */
+/** Each scanned file's permanent id, by relative path. */
+export type PhotoIdResolver = (
+  files: readonly { relativePath: string; fileSize: number; mtimeMs: number }[],
+) => Map<string, string> | Promise<Map<string, string>>;
+
 export class LibraryService {
   private readonly logger?: LibraryServiceLogger;
   private configuredLibraryRoot: string;
   private resolvedLibraryRoot: string | null = null;
   private snapshotPaths: SnapshotPaths;
   private inflight: Promise<PersistedSnapshot> | null = null;
+  private photoIds: PhotoIdResolver | null = null;
   private readonly snapshotListeners = new Set<(snapshot: PersistedSnapshot) => void>();
   private snapshot: ServiceState = {
     active: null,
@@ -149,6 +155,14 @@ export class LibraryService {
     return this.snapshotPaths.cacheDir;
   }
 
+  /**
+   * Who gives scanned photos their permanent ids (curation's photo
+   * registry). Without one, a photo's id is a hash of its path.
+   */
+  setPhotoIdResolver(resolve: PhotoIdResolver): void {
+    this.photoIds = resolve;
+  }
+
   /** Called whenever a freshly scanned snapshot becomes active. */
   onSnapshotActivated(listener: (snapshot: PersistedSnapshot) => void): () => void {
     this.snapshotListeners.add(listener);
@@ -197,9 +211,9 @@ export class LibraryService {
 
   /**
    * Record photos that moved inside the library (curation hide/restore)
-   * without a full rescan, and persist the updated snapshot. A photo's
-   * id follows its path, so moved photos get new ids. Returns the moved
-   * records in input order.
+   * without a full rescan, and persist the updated snapshot. With a
+   * photo id resolver a moved photo keeps its id; without one its id
+   * follows its path. Returns the moved records in input order.
    */
   async applyPhotoMoves(
     moves: readonly { photoId: string; relativePath: string }[],
@@ -226,7 +240,7 @@ export class LibraryService {
       const { year, source: yearSource } = deriveYearFromRelativeDir(directoryPath);
       const record: PhotoRecord = {
         ...source,
-        id: photoIdFromPath(move.relativePath),
+        id: this.photoIds ? source.id : photoIdFromPath(move.relativePath),
         relativePath: move.relativePath,
         directoryPath,
         filename: move.relativePath.split('/').at(-1) ?? source.filename,
@@ -280,6 +294,10 @@ export class LibraryService {
           ? new Map(prior.photos.map((photo) => [photo.relativePath, photo]))
           : undefined,
       });
+      if (this.photoIds) {
+        const ids = await this.photoIds(scan.photos);
+        scan.photos = scan.photos.map((photo) => ({ ...photo, id: ids.get(photo.relativePath) ?? photo.id }));
+      }
       if (prior && sameLibraryContents(prior, scan)) {
         // Nothing changed: keep the snapshot (and its id), so open walls
         // keep their layout and nothing is rewritten.

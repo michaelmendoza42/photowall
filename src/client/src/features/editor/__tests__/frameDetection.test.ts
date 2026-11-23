@@ -18,7 +18,7 @@ import {
   snapQuad,
   trustedVanishingPoint,
   type Segment,
-} from '../perspective/frameDetection.js';
+} from '../../../../../shared/perspective/frameDetection.js';
 
 const W = 2000;
 const H = 1333;

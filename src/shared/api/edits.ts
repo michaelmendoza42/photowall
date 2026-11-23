@@ -1,4 +1,5 @@
 // Light photo edits: the curator's non-destructive recipe for one photo.
+import { z } from 'zod';
 import { DEFAULT_FOCAL35, hasWarp } from './editWarp.js';
 
 //
@@ -10,18 +11,13 @@ import { DEFAULT_FOCAL35, hasWarp } from './editWarp.js';
 // preview and the rendered photo agree.
 
 /** Quarter turns, clockwise. */
-export type EditRotation = 0 | 90 | 180 | 270;
+export type EditRotation = PhotoEdit['rotation'];
 
 /**
  * Crop rectangle as fractions of the photo after its quarter turn
  * (`rotation`), before straightening: {0, 0, 1, 1} keeps everything.
  */
-export interface EditCrop {
-  x: number;
-  y: number;
-  w: number;
-  h: number;
-}
+export type EditCrop = PhotoEdit['crop'];
 
 /** One-click looks: Pixi ColorMatrixFilter presets. */
 export const EDIT_LOOKS = [
@@ -43,42 +39,6 @@ export const EDIT_LOOKS = [
 
 export type EditLook = (typeof EDIT_LOOKS)[number];
 
-export interface PhotoEdit {
-  rotation: EditRotation;
-  /** Degrees clockwise; the photo zooms in so no blank corners show. */
-  straighten: number;
-  /**
-   * Perspective, degrees (see editWarp.ts): vertical tips the photo toward
-   * or away from you (converging verticals), horizontal turns it left or
-   * right. Like straighten, the photo zooms so no blank corners show.
-   */
-  perspectiveVertical: number;
-  perspectiveHorizontal: number;
-  /** -100..100; positive straightens barrel distortion (lines bowing outward). */
-  lensDistortion: number;
-  /** 35mm-equivalent focal length the perspective model assumes (from EXIF when known). */
-  focal35: number;
-  /** Mirror left-right / top-bottom, as seen after the quarter turn. */
-  flipX: boolean;
-  flipY: boolean;
-  crop: EditCrop;
-  /** White balance, -1..1: negative is cooler (bluer), positive warmer. */
-  temperature: number;
-  /** Stops, -2..2: each stop doubles (or halves) all the light. */
-  exposure: number;
-  /** -1..1; lifts or drops every tone evenly. 0 leaves the photo as it is. */
-  brightness: number;
-  contrast: number;
-  saturation: number;
-  /** Degrees around the color wheel, -180..180. */
-  hue: number;
-  /** 0..100; at 100 the blur radius is 1% of the photo's long edge. */
-  blur: number;
-  /** 0..100 film grain. */
-  grain: number;
-  look: EditLook;
-}
-
 export const EDIT_LIMITS = {
   straighten: 45,
   perspective: 30,
@@ -96,6 +56,59 @@ export const EDIT_LIMITS = {
   /** Smallest crop side, as a fraction of the photo. */
   minCrop: 0.02,
 } as const;
+
+const unit = (limit: number) => z.number().finite().min(-limit).max(limit);
+
+/**
+ * A recipe as it travels and is stored. Fields added after the first edits
+ * were saved default to neutral, so older recipes still read.
+ */
+export const PhotoEditSchema = z.object({
+  rotation: z.union([z.literal(0), z.literal(90), z.literal(180), z.literal(270)]),
+  /** Degrees clockwise; the photo zooms in so no blank corners show. */
+  straighten: unit(EDIT_LIMITS.straighten),
+  /**
+   * Perspective, degrees (see editWarp.ts): vertical tips the photo toward
+   * or away from you (converging verticals), horizontal turns it left or
+   * right. Like straighten, the photo zooms so no blank corners show.
+   */
+  perspectiveVertical: unit(EDIT_LIMITS.perspective).default(0),
+  perspectiveHorizontal: unit(EDIT_LIMITS.perspective).default(0),
+  /** -100..100; positive straightens barrel distortion (lines bowing outward). */
+  lensDistortion: unit(EDIT_LIMITS.lensDistortion).default(0),
+  /** 35mm-equivalent focal length the perspective model assumes (from EXIF when known). */
+  focal35: z.number().finite().min(EDIT_LIMITS.focal35Min).max(EDIT_LIMITS.focal35Max).default(DEFAULT_FOCAL35),
+  /** Mirror left-right / top-bottom, as seen after the quarter turn. */
+  flipX: z.boolean(),
+  flipY: z.boolean(),
+  crop: z.object({
+    x: z.number().finite().min(0).max(1),
+    y: z.number().finite().min(0).max(1),
+    w: z.number().finite().min(EDIT_LIMITS.minCrop).max(1),
+    h: z.number().finite().min(EDIT_LIMITS.minCrop).max(1),
+  }),
+  /** White balance, -1..1: negative is cooler (bluer), positive warmer. */
+  temperature: unit(EDIT_LIMITS.temperature).default(0),
+  /** Stops, -2..2: each stop doubles (or halves) all the light. */
+  exposure: unit(EDIT_LIMITS.exposure).default(0),
+  /** -1..1; lifts or drops every tone evenly. 0 leaves the photo as it is. */
+  brightness: unit(EDIT_LIMITS.brightness),
+  contrast: unit(EDIT_LIMITS.contrast),
+  saturation: unit(EDIT_LIMITS.saturation),
+  /** Degrees around the color wheel, -180..180. */
+  hue: unit(EDIT_LIMITS.hue),
+  /** 0..100; at 100 the blur radius is 1% of the photo's long edge. */
+  blur: z.number().finite().min(0).max(EDIT_LIMITS.blur),
+  /** 0..100 film grain. */
+  grain: z.number().finite().min(0).max(EDIT_LIMITS.grain),
+  look: z.enum(EDIT_LOOKS),
+});
+
+/**
+ * The crop rectangle is in fractions of the photo after its quarter turn
+ * (`rotation`), before straightening: {0, 0, 1, 1} keeps everything.
+ */
+export type PhotoEdit = z.output<typeof PhotoEditSchema>;
 
 export const FULL_CROP: EditCrop = { x: 0, y: 0, w: 1, h: 1 };
 
@@ -134,9 +147,8 @@ export interface PhotoCameraResponse {
   focal35: number | null;
 }
 
-export interface PhotoEditRequest {
-  edit: PhotoEdit;
-}
+export const PhotoEditRequestSchema = z.object({ edit: PhotoEditSchema });
+export type PhotoEditRequest = z.input<typeof PhotoEditRequestSchema>;
 
 /**
  * Clamp every field into range and round away float noise, so equal

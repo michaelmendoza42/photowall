@@ -18,32 +18,32 @@ import {
 	collectFirstAppearancePhotoIds,
 	rememberSeenPhotoIds,
 } from "./appearanceTracking.js";
-import type { GroupedWallFoundation } from "./groupedWall.js";
+import type { GroupedWallFoundation } from "../layout/groupedWall.js";
 import { useWallFocusNavigator } from "./useWallFocusNavigator.js";
-import {
-	useCenterCameraOnLayout,
-	useTileFrames,
-	useRadialWallLayout,
-} from "./useRadialWallLayout.js";
-import { useCameraGlide } from "./useCameraGlide.js";
+import { useCenterCameraOnLayout, useTileFrames, useRadialWallLayout } from "./useRadialWallLayout.js";
+import { useCameraGlide } from "../../lib/useCameraGlide.js";
 import type { WallFocusNavigator } from "./focusNavigation.js";
 import {
 	computeHoverPopRect,
 	HOVER_RESUME_AFTER_WHEEL_MS,
-} from "./hoverPreview.js";
+} from "../layout/hoverPreview.js";
 import { WallHoverPopLayer } from "./WallHoverPop.js";
+import { FRAMED_HOVER_MIN_SCALE, gripAt, type LiftGrip } from "../layout/frameLift.js";
 import { useHoverCursorPan } from "./useHoverCursorPan.js";
 import { PixiWallSurface } from "./PixiWallSurface.js";
+import { WallSunlight } from "./WallSunlight.js";
 import { wallPixelRatio, wallTileZOrder, type PixiSceneTileInput } from "./pixiScene.js";
-import type { IntroWallSource } from "../intro/introSprites.js";
+import type { IntroWallSource } from "./intro/introSprites.js";
 import { WallZoomControls } from "./WallZoomControls.js";
+import { ZoomDebugReadout } from "./ZoomDebugReadout.js";
 import { useTouchPinchZoom } from "./useTouchPinchZoom.js";
 import {
+	DEFAULT_WALL_ZOOM,
 	stepZoom,
 	wheelZoom,
 	zoomAnchorDelta,
 	type ScreenPoint,
-} from "./zoomInput.js";
+} from "../../lib/zoomInput.js";
 import { useRafCameraPublisher } from "./useRafCameraPublisher.js";
 import { usePanMomentum } from "./usePanMomentum.js";
 import {
@@ -55,7 +55,7 @@ import {
 import {
 	computeWrapAwareCameraTarget,
 	easeOutCubic,
-} from "./signpostNavigation.js";
+} from "../../lib/signpostNavigation.js";
 import {
 	detectEdgeIntent,
 	findDominantVisibleAlbumKey,
@@ -72,7 +72,7 @@ import { DEFAULT_OVERSCAN, type LayoutOverscan } from "../../state/layout.js";
 import {
 	resolveWallMediaSource,
 	type WallMediaSourceResolver,
-} from "./mediaSourceResolver.js";
+} from "../../lib/mediaSourceResolver.js";
 import {
 	panBy,
 	withViewport,
@@ -115,7 +115,7 @@ export interface WallCanvasProps {
 	photos: readonly PhotoQueryRecord[];
 	/**
 	 * Where the wall publishes itself as it stands, for the 3D walkthroughs
-	 * (see features/intro): a getter that reads its latest layout, camera and
+	 * (see features/wall/intro): a getter that reads its latest layout, camera and
 	 * tile decorations.
 	 */
 	walkSourceRef?: MutableRefObject<(() => IntroWallSource | null) | null>;
@@ -140,13 +140,22 @@ export interface WallCanvasProps {
 	/**
 	 * Fired when a tile receives a non-drag click. Suppressed when the
 	 * preceding pointer gesture crossed the drag threshold so a drag-pan
-	 * does not also open the modal.
+	 * does not also open the modal. Returns true when it opened the photo
+	 * view, which then decides when the hover pop goes (`keepHoverPop`).
 	 */
-	onPhotoOpen?: (photo: PhotoQueryRecord) => void;
+	onPhotoOpen?: (photo: PhotoQueryRecord) => boolean | void;
 	/** True while the focused-photo modal is open. */
 	isModalOpen?: boolean;
+	/**
+	 * True while the photo view is opening and hasn't yet taken the photo
+	 * from its hover pop (it lifts a framed photo on from there): the pop
+	 * stays up until then, so no frame ever shows neither.
+	 */
+	keepHoverPop?: boolean;
 	/** Receives the focused view's next/previous handle for this wall. */
 	focusNavigatorRef?: React.MutableRefObject<WallFocusNavigator | null>;
+	/** Tiles picked up into the photo view: their spots on the wall show bare. */
+	liftedTileKeys?: readonly string[];
 	/** Override for unit tests; defaults to {@link DRAG_THRESHOLD_PX}. */
 	dragThresholdPx?: number;
 	mediaSourceResolver?: WallMediaSourceResolver;
@@ -199,6 +208,10 @@ interface HoverPreviewState {
 	height: number;
 	/** The photo as drawn on the wall, which the pop grows from. */
 	tile: { left: number; top: number; width: number; height: number };
+	/** That rendered tile, whose spot a framed pop leaves bare as it lifts. */
+	tileKey: string | null;
+	/** Where the hand holds a framed pop: where the pointer came onto it. */
+	grip: LiftGrip;
 }
 
 export function WallCanvas(props: WallCanvasProps): JSX.Element {
@@ -218,6 +231,8 @@ export function WallCanvas(props: WallCanvasProps): JSX.Element {
 		signpostsEnabled = true,
 		onPhotoOpen,
 		isModalOpen = false,
+		keepHoverPop = false,
+		liftedTileKeys = NO_LIFTED_TILES,
 		focusNavigatorRef,
 		selectionKey = "",
 		dragThresholdPx = DRAG_THRESHOLD_PX,
@@ -264,7 +279,7 @@ export function WallCanvas(props: WallCanvasProps): JSX.Element {
 	const [hoverPreview, setHoverPreview] = useState<HoverPreviewState | null>(
 		null,
 	);
-	const [zoom, setZoom] = useState(1);
+	const [zoom, setZoom] = useState(DEFAULT_WALL_ZOOM);
 	const [signpostsVisible, setSignpostsVisible] = useState(false);
 
 	const zoomRef = useRef(zoom);
@@ -661,10 +676,13 @@ export function WallCanvas(props: WallCanvasProps): JSX.Element {
 		);
 	}, [renderPlan.firstAppearanceIds]);
 
+	// Before paint, so the pop goes in the very frame the photo view's lift
+	// starts in.
+	useLayoutEffect(() => {
+		if (isModalOpen && !keepHoverPop) setHoverPreview(null);
+	}, [isModalOpen, keepHoverPop]);
+
 	useEffect(() => {
-		if (dragActive || isModalOpen) {
-			setHoverPreview(null);
-		}
 		if (isModalOpen) {
 			setSignpostsVisible(false);
 			if (signpostHideTimeoutRef.current !== null) {
@@ -674,7 +692,7 @@ export function WallCanvas(props: WallCanvasProps): JSX.Element {
 			cancelActiveGlide();
 			cancelPanMomentum();
 		}
-	}, [dragActive, isModalOpen, cancelActiveGlide, cancelPanMomentum]);
+	}, [isModalOpen, cancelActiveGlide, cancelPanMomentum]);
 
 	// Dynamic loading: fire whenever the absolute travel position says we
 	// are within the frontier threshold. Wrapped render position is
@@ -808,7 +826,9 @@ export function WallCanvas(props: WallCanvasProps): JSX.Element {
 
 			cancelActiveGlide();
 			cancelPanMomentum();
-			setHoverPreview(null);
+			cancelHoverPan();
+			// The pop stays up through a press: a click lifts the frame on from
+			// it, and only a press that turns into a drag drops it.
 
 			const target = event.target as HTMLElement | null;
 			pressedPhotoIdRef.current =
@@ -839,7 +859,7 @@ export function WallCanvas(props: WallCanvasProps): JSX.Element {
 				crossedThreshold: false,
 			});
 		},
-		[cancelActiveGlide, cancelPanMomentum],
+		[cancelActiveGlide, cancelHoverPan, cancelPanMomentum],
 	);
 
 	const handlePointerMove = useCallback(
@@ -880,6 +900,7 @@ export function WallCanvas(props: WallCanvasProps): JSX.Element {
 				}
 
 				drag.crossedThreshold = true;
+				setHoverPreview(null);
 				dragStateChangeRef.current?.({
 					active: true,
 					crossedThreshold: true,
@@ -961,8 +982,7 @@ export function WallCanvas(props: WallCanvasProps): JSX.Element {
 			if (!shouldOpenPhoto) return;
 			const photo = photosById.get(shouldOpenPhoto);
 			if (!photo) return;
-			setHoverPreview(null);
-			photoOpenRef.current?.(photo);
+			if (photoOpenRef.current?.(photo) !== true) setHoverPreview(null);
 		},
 		[flushCamera, photosById, startDragMomentum],
 	);
@@ -977,7 +997,7 @@ export function WallCanvas(props: WallCanvasProps): JSX.Element {
 	);
 
 	const updateHoverPreview = useCallback(
-		(tileEl: HTMLDivElement, photoId: string) => {
+		(tileEl: HTMLDivElement, photoId: string, pointer: { x: number; y: number }) => {
 			if (!supportsFinePointerHover()) return;
 			if (
 				dragRef.current ||
@@ -1000,12 +1020,23 @@ export function WallCanvas(props: WallCanvasProps): JSX.Element {
 					height: tileRect.height,
 				},
 				viewport: { width: window.innerWidth, height: window.innerHeight },
+				minScale: tileFrames.has(photoId) ? FRAMED_HOVER_MIN_SCALE : undefined,
 			});
 
 			if (previewRect.width <= 0 || previewRect.height <= 0) return;
 
+			const tileBox = {
+				left: tileRect.left,
+				top: tileRect.top,
+				width: tileRect.width,
+				height: tileRect.height,
+			};
+			const held = hoverPreviewRef.current;
 			setHoverPreview({
 				photo,
+				tileKey: tileEl.dataset["tileKey"] ?? null,
+				// Taken hold of where the pointer came on; moving within keeps it.
+				grip: held?.photo.id === photo.id ? held.grip : gripAt(tileBox, pointer),
 				left: previewRect.left,
 				top: previewRect.top,
 				width: previewRect.width,
@@ -1019,7 +1050,7 @@ export function WallCanvas(props: WallCanvasProps): JSX.Element {
 			});
 			scheduleHoverPan(photo.id);
 		},
-		[scheduleHoverPan, isPanningForHover, isModalOpen, photosById, viewportWidth, viewportHeight],
+		[scheduleHoverPan, isPanningForHover, isModalOpen, photosById, tileFrames, viewportWidth, viewportHeight],
 	);
 
 	// During a hover slide the wall moves under a still cursor. Boundary
@@ -1043,7 +1074,7 @@ export function WallCanvas(props: WallCanvasProps): JSX.Element {
 	const handleTilePointerEnter = useCallback(
 		(event: React.PointerEvent<HTMLDivElement>, photoId: string) => {
 			if (pointerHeldDuringHoverPan(event)) return;
-			updateHoverPreview(event.currentTarget, photoId);
+			updateHoverPreview(event.currentTarget, photoId, { x: event.clientX, y: event.clientY });
 		},
 		[pointerHeldDuringHoverPan, updateHoverPreview],
 	);
@@ -1051,7 +1082,7 @@ export function WallCanvas(props: WallCanvasProps): JSX.Element {
 	const handleTilePointerMove = useCallback(
 		(event: React.PointerEvent<HTMLDivElement>, photoId: string) => {
 			if (pointerHeldDuringHoverPan(event)) return;
-			updateHoverPreview(event.currentTarget, photoId);
+			updateHoverPreview(event.currentTarget, photoId, { x: event.clientX, y: event.clientY });
 		},
 		[pointerHeldDuringHoverPan, updateHoverPreview],
 	);
@@ -1155,10 +1186,18 @@ export function WallCanvas(props: WallCanvasProps): JSX.Element {
 		};
 	}, [walkSourceRef]);
 
+	// A framed photo's hover pop lifts off its spot, which shows bare
+	// behind it, as does a photo picked up into the photo view.
+	const hoveredFramedTileKey =
+		hoverPreview && tileFrames.has(hoverPreview.photo.id) ? hoverPreview.tileKey : null;
+	const bareTileKeys = useMemo(
+		() => (hoveredFramedTileKey ? [...liftedTileKeys, hoveredFramedTileKey] : liftedTileKeys),
+		[liftedTileKeys, hoveredFramedTileKey],
+	);
 	const pixiTiles = useMemo(
 		() =>
 			renderPlan.renderedRows.flatMap((row, rowIndex) =>
-				row.tiles.map((tile, tileIndex) =>
+				row.tiles.flatMap((tile, tileIndex) => bareTileKeys.includes(tile.key) ? [] : [
 					decorateTile({
 						key: tile.key,
 						zOrder: wallTileZOrder(rowIndex, tile.layer, tileIndex),
@@ -1171,15 +1210,17 @@ export function WallCanvas(props: WallCanvasProps): JSX.Element {
 						sourceWidth: tile.sourceWidth,
 						sourceHeight: tile.sourceHeight,
 					}),
-				),
+				]),
 			),
-		[renderPlan.renderedRows, decorateTile],
+		[renderPlan.renderedRows, decorateTile, bareTileKeys],
 	);
 
 	return (
 		<div
 			className={spacing === "none" ? "wall-canvas" : "wall-canvas wall-canvas--hung"}
 			data-spacing={spacing}
+			data-lifted-tile={liftedTileKeys.join(" ") || undefined}
+			data-bare-tiles={bareTileKeys.join(" ") || undefined}
 			data-testid="wall-canvas"
 			data-mounted-rows={renderPlan.mountedRowCount}
 			data-total-rows={packed.rows.length}
@@ -1203,11 +1244,13 @@ export function WallCanvas(props: WallCanvasProps): JSX.Element {
 			onPointerCancel={endDrag}
 		>
 			{spacing !== "none" && (
-				<div className="wall-sunlight" aria-hidden="true" data-testid="wall-sunlight">
-					<div className="wall-sunlight__window">
-						<div className="wall-sunlight__panes" />
-					</div>
-				</div>
+				<WallSunlight
+					cameraX={wrappedCameraX}
+					cameraY={wrappedCameraY}
+					worldWidth={worldWidth}
+					worldHeight={packed.contentHeight}
+					zoom={zoom}
+				/>
 			)}
 			<PixiWallSurface
 				tiles={pixiTiles}
@@ -1223,6 +1266,7 @@ export function WallCanvas(props: WallCanvasProps): JSX.Element {
 				onZoomOut={() => changeZoom(1 / 1.25)}
 				onZoomIn={() => changeZoom(1.25)}
 			/>
+			<ZoomDebugReadout zoom={zoom} />
 
 			{/*
         Interaction bridge: Pixi owns the visible wall, while a
@@ -1315,6 +1359,7 @@ function WallCanvasTile(props: {
 			className="wall-canvas__tile"
 			data-testid="wall-photo-tile"
 			data-photo-id={tile.photoId}
+			data-tile-key={tile.key}
 			data-album-key={tile.albumKey ?? undefined}
 			data-appearance={shouldFadeOnMountRef.current ? "fresh" : "seen"}
 			style={tileStyle(tile.x, tile.y, tile.width, tile.height, tile.layer)}
@@ -1380,3 +1425,5 @@ function supportsFinePointerHover(): boolean {
 function clamp(value: number, min: number, max: number): number {
 	return Math.min(max, Math.max(min, value));
 }
+
+const NO_LIFTED_TILES: readonly string[] = [];

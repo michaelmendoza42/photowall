@@ -8,7 +8,21 @@ const allSame = async () => true;
 const allDifferent = async () => false;
 
 function state(partial: Partial<CurationState>): CurationState {
-  return { starred: new Set(), private: new Set(), edits: {}, onDisplay: [], defaultView: [], shares: [], ...partial };
+  return {
+    starred: new Set(),
+    private: new Set(),
+    featured: new Set(),
+    reviewed: new Set(),
+    flagged: new Set(),
+    edits: {},
+    frames: {},
+    legacyFeaturedFrames: {},
+    reviewScan: {},
+    onDisplay: [],
+    defaultView: [],
+    shares: [],
+    ...partial,
+  };
 }
 
 describe('planReconcile', () => {
@@ -28,6 +42,55 @@ describe('planReconcile', () => {
     expect([...plan.next.private]).toEqual(['2019/Gem Lake/b.jpg']);
     expect(plan.next.edits).toEqual({ '2019/Gem Lake/a.jpg': { crop: 1 } });
     expect(plan.next.onDisplay).toEqual(['2019/Gem Lake']);
+  });
+
+  it('moves featured, reviewed, flagged, frames and scan results with their photos', async () => {
+    const plan = await planReconcile({
+      state: state({
+        featured: new Set(['2019/Gem/a.jpg']),
+        reviewed: new Set(['2019/Gem/a.jpg', '2019/Gem/b.jpg']),
+        flagged: new Set(['2019/Gem/b.jpg']),
+        frames: { '2019/Gem/a.jpg': { frame: 'baroque', mat: 'frame' } },
+        legacyFeaturedFrames: { '2019/Gem/a.jpg': 'natural-oak' },
+        reviewScan: { '2019/Gem/b.jpg': { faces: [], tilt: null, source: '1000:20', detector: 1 } },
+      }),
+      previous: index({ '2019/Gem/a.jpg': fp(10), '2019/Gem/b.jpg': fp(20) }),
+      current: index({ '2019/Gem Lake/a.jpg': fp(10), '2019/Gem Lake/b.jpg': fp(20) }),
+      sameContent: allDifferent,
+    });
+    expect([...plan.next.featured]).toEqual(['2019/Gem Lake/a.jpg']);
+    expect([...plan.next.reviewed].sort()).toEqual(['2019/Gem Lake/a.jpg', '2019/Gem Lake/b.jpg']);
+    expect([...plan.next.flagged]).toEqual(['2019/Gem Lake/b.jpg']);
+    expect(plan.next.frames).toEqual({ '2019/Gem Lake/a.jpg': { frame: 'baroque', mat: 'frame' } });
+    expect(plan.next.legacyFeaturedFrames).toEqual({ '2019/Gem Lake/a.jpg': 'natural-oak' });
+    expect(plan.next.reviewScan).toEqual({
+      '2019/Gem Lake/b.jpg': { faces: [], tilt: null, source: '1000:20', detector: 1 },
+    });
+  });
+
+  it('keeps one featured photo per folder when albums are merged', async () => {
+    const plan = await planReconcile({
+      state: state({ featured: new Set(['a/x.jpg', 'merged/y.jpg']) }),
+      previous: index({ 'a/x.jpg': fp(1), 'merged/y.jpg': fp(2) }),
+      current: index({ 'merged/x.jpg': fp(1), 'merged/y.jpg': fp(2) }),
+      sameContent: allDifferent,
+    });
+    expect([...plan.next.featured].sort()).toEqual(['a/x.jpg', 'merged/y.jpg']);
+    expect(plan.conflicts).toEqual([{ file: 'featured', from: 'a/x.jpg', to: 'merged/y.jpg' }]);
+  });
+
+  it('never overwrites scan results or frames already at the new path', async () => {
+    const plan = await planReconcile({
+      state: state({
+        frames: { 'old/x.jpg': 'old', 'new/x.jpg': 'new' },
+        reviewScan: { 'old/x.jpg': 'old', 'new/x.jpg': 'new' },
+      }),
+      previous: index({ 'old/x.jpg': fp(1) }),
+      current: index({ 'new/x.jpg': fp(1) }),
+      sameContent: allSame,
+    });
+    expect(plan.next.frames).toEqual({ 'new/x.jpg': 'new', 'old/x.jpg': 'old' });
+    expect(plan.next.reviewScan).toEqual({ 'new/x.jpg': 'new', 'old/x.jpg': 'old' });
   });
 
   it('leaves entries alone when their file is still there', async () => {
@@ -102,7 +165,7 @@ describe('planReconcile', () => {
       sameContent: allSame,
     });
     expect(plan.next.edits).toEqual({ 'new/x.jpg': 'new', 'old/x.jpg': 'old' });
-    expect(plan.editConflicts).toEqual([{ from: 'old/x.jpg', to: 'new/x.jpg' }]);
+    expect(plan.conflicts).toEqual([{ file: 'edits', from: 'old/x.jpg', to: 'new/x.jpg' }]);
   });
 
   it('does not map a folder whose photos were split up', async () => {

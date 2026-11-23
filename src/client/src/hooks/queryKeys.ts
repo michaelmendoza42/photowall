@@ -8,20 +8,10 @@ export const queryKeys = {
   libraryFacets: ['library', 'facets'] as const,
   curationSession: ['curation', 'session'] as const,
   curationAlbums: ['curation', 'albums'] as const,
-  // Only the retired playlist files still use this; drop it with them.
-  playlists: ['playlists'] as const,
-  photoPage: (filters: PhotosQueryFilters, cursor: string | null) =>
-    [
-      'photos',
-      'page',
-      {
-        years: [...(filters.years ?? [])].sort((a, b) => a - b),
-        folders: [...(filters.folders ?? [])].sort(),
-        excludeFolders: [...(filters.excludeFolders ?? [])].sort(),
-        starred: filters.starred === true,
-        cursor,
-      },
-    ] as const,
+  reviewStatus: ['curation', 'review'] as const,
+  photoCamera: (photoId: string) => ['curation', 'camera', photoId] as const,
+  photoInfo: (photoId: string, viewAsGuest: boolean) =>
+    ['photos', 'info', photoId, viewAsGuest ? 'guest' : 'own'] as const,
   photoPages: (filters: PhotosQueryFilters, limit: number) =>
     [
       'photos',
@@ -31,6 +21,7 @@ export const queryKeys = {
         folders: [...(filters.folders ?? [])].sort(),
         excludeFolders: [...(filters.excludeFolders ?? [])].sort(),
         starred: filters.starred === true,
+        unprocessed: filters.unprocessed === true,
         limit,
       },
     ] as const,

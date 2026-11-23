@@ -15,22 +15,28 @@ import {
 
 /**
  * Curation state lives in its own folder, apart from the rebuildable
- * snapshot and thumbnail cache, so it can be backed up on its own and
- * shared between servers that read the same library:
+ * snapshot and thumbnail cache, so it can be backed up on its own:
  *
- *   albums.json      which folders are on display, and the default view
+ *   curation.db      the photo registry (permanent photo ids) and every
+ *                    per-photo record keyed by them: flags (starred,
+ *                    private, featured, reviewed, flagged), frames, light
+ *                    edits and review-scan measures; plus album settings.
+ *                    See store.ts.
  *   moves.log        one JSON line per photo move the app made
- *   edits.json       light edits, one recipe per photo path (originals are never changed)
  *   edits.log        one JSON line per edit saved or reverted
- *   starred.json     starred photos (Favorites)
- *   private.json     photos guests never see
- *   featured.json    each album's featured photo (at most one per folder)
- *   frames.json      the frame and mat the curator picked for a photo
  *   shares/<id>.json share links
  *   session-secret   signs curator sessions
  *   curator-pin      the PIN chosen on /curate, hashed (delete it to choose again)
  *   vip-pin          the VIP PIN that authorizes guests to see private photos, hashed
  *   setup-code       one-time code for choosing that PIN; also printed in the log
+ *   backups/         copies made before risky changes (pre-sqlite-*: the JSON files)
+ *
+ * Before curation.db, each store was a JSON file keyed by photo path
+ * (albums.json, starred.json, private.json, featured.json, frames.json,
+ * featured-frames.json, reviewed.json, flagged.json, edits.json,
+ * review-scan.json). The readers and writers for them below are kept for
+ * the one-time import into curation.db and its tests; the server never
+ * writes them now, and they stay in the folder for a rollback.
  */
 
 export const CURATION_SCHEMA_VERSION = 1;
@@ -76,6 +82,12 @@ export interface CurationPaths {
   featuredFile: string;
   /** The frame and mat picked for a photo, by path. */
   framesFile: string;
+  /** Paths of photos the curator marked processed. */
+  reviewedFile: string;
+  /** Paths of photos the curator flagged by hand for review. */
+  flaggedFile: string;
+  /** The review scan's measures, by path. */
+  reviewScanFile: string;
   /** Featured photos' frames before frames.json; read once to carry them over. */
   legacyFeaturedFramesFile: string;
   editsLog: string;
@@ -116,6 +128,9 @@ export async function ensureCurationPaths(root: string): Promise<CurationPaths> 
     privateFile: path.join(real, 'private.json'),
     featuredFile: path.join(real, 'featured.json'),
     framesFile: path.join(real, 'frames.json'),
+    reviewedFile: path.join(real, 'reviewed.json'),
+    flaggedFile: path.join(real, 'flagged.json'),
+    reviewScanFile: path.join(real, 'review-scan.json'),
     legacyFeaturedFramesFile: path.join(real, 'featured-frames.json'),
     editsLog: path.join(real, 'edits.log'),
     sharesDir: path.join(real, 'shares'),
@@ -283,14 +298,25 @@ const PathSetFileSchema = z.object({
 
 /**
  * A per-photo flag kept as a list of root-relative paths: `starred.json`
- * (Favorites), `private.json` (never shown to guests) and `featured.json`
- * (the album's centerpiece, one per folder).
+ * (Favorites), `private.json` (never shown to guests), `featured.json`
+ * (the album's centerpiece, one per folder), `reviewed.json` (marked
+ * processed) and `flagged.json` (flagged by hand for review).
  */
-export type PhotoFlag = 'starred' | 'private' | 'featured';
+export type PhotoFlag = 'starred' | 'private' | 'featured' | 'reviewed' | 'flagged';
 
 export function photoFlagFile(paths: CurationPaths, flag: PhotoFlag): string {
-  if (flag === 'starred') return paths.starsFile;
-  return flag === 'private' ? paths.privateFile : paths.featuredFile;
+  switch (flag) {
+    case 'starred':
+      return paths.starsFile;
+    case 'private':
+      return paths.privateFile;
+    case 'featured':
+      return paths.featuredFile;
+    case 'reviewed':
+      return paths.reviewedFile;
+    case 'flagged':
+      return paths.flaggedFile;
+  }
 }
 
 export async function readPhotoFlag(paths: CurationPaths, flag: PhotoFlag): Promise<Set<string>> {
@@ -353,4 +379,42 @@ export async function writePhotoFrames(
   const sorted = Object.fromEntries([...frames].sort(([a], [b]) => a.localeCompare(b)));
   const body = { schemaVersion: CURATION_SCHEMA_VERSION, frames: sorted };
   await writeFileAtomically(paths.framesFile, `${JSON.stringify(body, null, 2)}\n`);
+}
+
+const ReviewMeasuresSchema = z.object({
+  faces: z.array(z.object({ h: z.number(), score: z.number() })),
+  tilt: z.object({ rotate: z.number(), vertical: z.number(), horizontal: z.number() }).nullable(),
+});
+const ReviewScanFileSchema = z.object({
+  schemaVersion: z.literal(CURATION_SCHEMA_VERSION),
+  photos: z.record(
+    z.string(),
+    ReviewMeasuresSchema.extend({
+      /** Source fingerprint (`mtimeMs:fileSize`), so a changed file is measured again. */
+      source: z.string(),
+      /** Bumped when the detectors change, so old measures are taken again. */
+      detector: z.number().int(),
+    }),
+  ),
+});
+
+export type StoredReviewMeasures = z.infer<typeof ReviewScanFileSchema>['photos'][string];
+
+/**
+ * What the review scan measured, by root-relative path. Rebuildable by
+ * scanning again, so an unreadable file starts over rather than failing.
+ */
+export async function readReviewScan(paths: CurationPaths): Promise<Map<string, StoredReviewMeasures>> {
+  const parsed = await readJsonFile(paths.reviewScanFile);
+  const result = parsed == null ? null : ReviewScanFileSchema.safeParse(parsed);
+  return result?.success ? new Map(Object.entries(result.data.photos)) : new Map();
+}
+
+export async function writeReviewScan(
+  paths: CurationPaths,
+  measures: ReadonlyMap<string, StoredReviewMeasures>,
+): Promise<void> {
+  const sorted = Object.fromEntries([...measures].sort(([a], [b]) => a.localeCompare(b)));
+  const body = { schemaVersion: CURATION_SCHEMA_VERSION, photos: sorted };
+  await writeFileAtomically(paths.reviewScanFile, `${JSON.stringify(body)}\n`);
 }

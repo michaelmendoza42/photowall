@@ -1,0 +1,304 @@
+import { useEffect, useRef, useState } from 'react';
+import type { WallSpacing } from '../../../../../shared/api/curation.js';
+import { endDistance, SwitchWalk, type SwitchDirection } from './introPath.js';
+import { introSprites, type IntroWallSource } from './introSprites.js';
+import { INTRO_TUNING } from './introTuning.js';
+import type { WallWalkScene, WalkWall } from './wallWalkScene.js';
+
+/** A 3D walkthrough to play over the wall: the walk-in intro, or a walk to newly picked albums. */
+export type WalkRequest =
+  | { id: number; kind: 'intro' }
+  | {
+      id: number;
+      kind: 'switch';
+      direction: SwitchDirection;
+      /** The albums showing as the walk starts: the new ones are whatever comes next. */
+      fromKey: string;
+    };
+
+/** Has the wall laid out and measured its screen? */
+function settled(source: IntroWallSource | null): source is IntroWallSource {
+  return (
+    source !== null &&
+    source.packed.packedPhotoCount > 0 &&
+    source.viewport.width > 0 &&
+    source.viewport.height > 0
+  );
+}
+
+/**
+ * A gallery's view and the wall around it, as the 2D wall draws it. Walking
+ * away from it (`ahead`), it runs on that way as far as the walk could go
+ * before giving up on the new gallery.
+ */
+function wallOf(source: IntroWallSource, ahead: SwitchDirection | null = null): WalkWall {
+  const T = INTRO_TUNING;
+  // As far as the walk goes before giving up, and as far down the hall as
+  // can be seen from there (about six view widths).
+  const further = ahead ? T.switchWalkScreensPerSecond * T.giveUpSeconds + 8 : 0;
+  return {
+    sprites: introSprites(source, {
+      across: INTRO_TUNING.regionScreensAcross + further,
+      shift: ((ahead === 'left' ? -1 : 1) * further) / 2,
+      // Up to the cornice, where the glass vault springs.
+      above: INTRO_TUNING.wallAboveEyeMeters / INTRO_TUNING.endViewHeightMeters,
+      below: INTRO_TUNING.regionScreensBelow,
+    }),
+    zoom: source.zoom,
+  };
+}
+
+/**
+ * Run `then` once the wall's source passes `check` and has stayed put for
+ * two frames, or `giveUp` if it hasn't within the tuning's give-up time.
+ */
+function whenSettled(
+  getSource: () => IntroWallSource | null,
+  check: (source: IntroWallSource) => boolean,
+  then: (source: IntroWallSource) => void,
+  giveUp: () => void,
+): () => void {
+  let frame = 0;
+  let stable = 0;
+  let last: { packed: unknown; x: number; y: number; zoom: number } | null = null;
+  const timer = window.setTimeout(() => {
+    cancelAnimationFrame(frame);
+    giveUp();
+  }, INTRO_TUNING.giveUpSeconds * 1000);
+  const poll = () => {
+    const source = getSource();
+    // Held still for a few frames (same layout, same view), so the wall has
+    // centered on where it opens: its featured photo, if it has one.
+    const now = source ? { packed: source.packed, x: source.camera.x, y: source.camera.y, zoom: source.zoom } : null;
+    const same =
+      now !== null && last !== null && now.packed === last.packed && now.x === last.x && now.y === last.y && now.zoom === last.zoom;
+    last = now;
+    stable = settled(source) && check(source) && same ? stable + 1 : 0;
+    if (stable >= 3 && source) {
+      window.clearTimeout(timer);
+      then(source);
+    } else frame = requestAnimationFrame(poll);
+  };
+  frame = requestAnimationFrame(poll);
+  return () => {
+    cancelAnimationFrame(frame);
+    window.clearTimeout(timer);
+  };
+}
+
+/**
+ * Build a gallery switch's 3D scene once, out of sight, while the page is
+ * idle: it compiles the 3D's shaders ahead of time, so the first walk
+ * starts promptly.
+ */
+export function prewarmWalks(source: IntroWallSource): void {
+  const wallElement = document.querySelector('[data-testid=wall-canvas]');
+  const wallColor = wallElement ? getComputedStyle(wallElement).backgroundColor : '#14110f';
+  void import('./wallWalkScene.js').then(({ WallWalkScene }) =>
+    WallWalkScene.prewarm({
+      from: wallOf(source, 'right'),
+      viewport: source.viewport,
+      pixelRatio: source.pixelRatio,
+      wallColor,
+      tuning: INTRO_TUNING,
+      script: { kind: 'switch', direction: 'right' },
+    }),
+  );
+}
+
+/**
+ * The 3D walkthroughs over the 2D wall: the walk-in intro on a first visit,
+ * and the walk to a new gallery when the visitor picks other albums. It
+ * sits over the wall (which hides while it plays), with the window's light
+ * over it as over the wall, and takes over in a cut at each end. Any
+ * click, key or scroll skips to the end.
+ */
+export function WallWalkthrough({
+  request,
+  getSource,
+  spacing,
+  onReady,
+  onLifted,
+  onCommitted,
+  onDone,
+}: {
+  request: WalkRequest;
+  /** The 2D wall as it stands now, or null while it isn't up. */
+  getSource: () => IntroWallSource | null;
+  spacing: WallSpacing;
+  /** The walkthrough's first frame is up: the 2D wall hides. */
+  onReady: () => void;
+  /** Lifted off the wall: a switch's new albums can load underneath. */
+  onLifted: () => void;
+  /** A switch's new albums are placed: it walks to them now, whatever is picked next. */
+  onCommitted?: () => void;
+  onDone: () => void;
+}): JSX.Element {
+  const stageRef = useRef<HTMLDivElement>(null);
+  const sceneRef = useRef<WallWalkScene | null>(null);
+  const callbacks = useRef({ getSource, onReady, onLifted, onCommitted, onDone });
+  callbacks.current = { getSource, onReady, onLifted, onCommitted, onDone };
+  const [phase, setPhase] = useState<'waiting' | 'loading' | 'walking'>('waiting');
+  /** Puts the 2D wall's zoom back after a switch's step back (when lifted off it, skipped or gone). */
+  const restoreZoomRef = useRef<() => void>(() => undefined);
+
+  useEffect(() => {
+    let cancelled = false;
+    const cancels: Array<() => void> = [];
+    // A switch starts its walk on the 2D wall the moment it's picked: on a
+    // flat wall, stepping back is zooming out about the middle and moving
+    // along is panning. The 3D carries on from there once it's up.
+    let stepBack: { startedAt: number; zoom: number; seconds: number; frame: number; panned: number } | null = null;
+    const stopStepBack = () => {
+      if (stepBack) cancelAnimationFrame(stepBack.frame);
+    };
+    const restoreZoom = () => {
+      if (!stepBack) return;
+      stopStepBack();
+      const source = callbacks.current.getSource();
+      source?.zoomAtCenter?.(stepBack.zoom);
+      source?.panBy?.(-stepBack.panned);
+      stepBack = null;
+    };
+    restoreZoomRef.current = restoreZoom;
+    const begin = (source: IntroWallSource) => {
+      if (cancelled || !stageRef.current) return;
+      setPhase('loading');
+      const from = wallOf(source, request.kind === 'switch' ? request.direction : null);
+      if (request.kind === 'switch' && source.zoomAtCenter && source.panBy) {
+        const metersPerPx = INTRO_TUNING.endViewHeightMeters / source.viewport.height;
+        const walk = new SwitchWalk(request.direction, source.viewport.width * metersPerPx, INTRO_TUNING);
+        const end = endDistance(INTRO_TUNING);
+        const started = { startedAt: performance.now(), zoom: source.zoom, seconds: 0, frame: 0, panned: 0 };
+        stepBack = started;
+        const step = () => {
+          started.seconds = Math.min((performance.now() - started.startedAt) / 1000, INTRO_TUNING.switchFlatLeadSeconds);
+          const pose = walk.pose(started.seconds);
+          const wall = callbacks.current.getSource();
+          wall?.zoomAtCenter?.(started.zoom * (end / pose.z));
+          // Meters along the wall in the 2D wall's world units.
+          const panned = pose.x / (metersPerPx * started.zoom);
+          wall?.panBy?.(panned - started.panned);
+          started.panned = panned;
+          started.frame = requestAnimationFrame(step);
+        };
+        started.frame = requestAnimationFrame(step);
+      }
+      const wallElement = document.querySelector('[data-testid=wall-canvas]');
+      // The wall's own color under its CSS background's light and texture.
+      const wallColor = wallElement ? getComputedStyle(wallElement).backgroundColor : '#14110f';
+      void import('./wallWalkScene.js').then(({ WallWalkScene }) => {
+        if (cancelled || !stageRef.current) return;
+        sceneRef.current = new WallWalkScene({
+          container: stageRef.current,
+          from,
+          viewport: source.viewport,
+          pixelRatio: source.pixelRatio,
+          wallColor,
+          tuning: INTRO_TUNING,
+          script: request.kind === 'intro' ? { kind: 'intro' } : { kind: 'switch', direction: request.direction },
+          handoffSeconds: () => stepBack?.seconds ?? 0,
+          onReady: () => {
+            // The 3D carries on from here; the 2D wall hides as it is.
+            stopStepBack();
+            setPhase('walking');
+            callbacks.current.onReady();
+          },
+          onLifted: () => {
+            // The new albums open at the zoom the old ones were at.
+            restoreZoom();
+            callbacks.current.onLifted();
+            if (request.kind !== 'switch') return;
+            // The new albums load and lay out underneath: hang them once they settle.
+            cancels.push(
+              whenSettled(
+                () => callbacks.current.getSource(),
+                (next) => next.selectionKey !== request.fromKey,
+                (next) => {
+                  callbacks.current.onCommitted?.();
+                  sceneRef.current?.setDestination(wallOf(next));
+                },
+                // The new wall never laid out: cut to the 2D wall as it is.
+                () => sceneRef.current?.finish(),
+              ),
+            );
+          },
+          onDone: () => callbacks.current.onDone(),
+        });
+      });
+    };
+    if (request.kind === 'intro') {
+      // No wall to walk up to: the intro doesn't play.
+      cancels.push(whenSettled(() => callbacks.current.getSource(), () => true, begin, () => callbacks.current.onDone()));
+    } else {
+      const source = callbacks.current.getSource();
+      if (settled(source)) begin(source);
+      else {
+        // No wall to walk away from: just switch.
+        restoreZoom();
+        callbacks.current.onLifted();
+        callbacks.current.onDone();
+      }
+    }
+    return () => {
+      cancelled = true;
+      restoreZoom();
+      for (const cancel of cancels) cancel();
+      sceneRef.current?.dispose();
+      sceneRef.current = null;
+    };
+    // One walkthrough per request; callbacks are read through a ref.
+  }, [request.id]);
+
+  const skip = () => {
+    if (sceneRef.current) sceneRef.current.finish();
+    else {
+      restoreZoomRef.current();
+      callbacks.current.onLifted();
+      callbacks.current.onDone();
+    }
+  };
+  const skipRef = useRef(skip);
+  skipRef.current = skip;
+  useEffect(() => {
+    // A resized window would need a different end view: skip to the wall.
+    const onKey = () => skipRef.current();
+    window.addEventListener('keydown', onKey);
+    window.addEventListener('resize', onKey);
+    return () => {
+      window.removeEventListener('keydown', onKey);
+      window.removeEventListener('resize', onKey);
+    };
+  }, []);
+
+  return (
+    <>
+      <div
+        className="wall-walk__stage"
+        ref={stageRef}
+        data-testid="wall-intro"
+        data-intro-phase={phase}
+        data-walk-kind={request.kind}
+        data-walk-direction={request.kind === 'switch' ? request.direction : undefined}
+      />
+      {spacing !== 'none' && (
+        <div className="wall-sunlight wall-walk__light" aria-hidden="true">
+          <div className="wall-sunlight__window">
+            <div className="wall-sunlight__panes" />
+          </div>
+        </div>
+      )}
+      <button
+        type="button"
+        className="wall-walk__skip"
+        aria-label="Skip to the wall"
+        data-testid="wall-intro-skip"
+        onPointerDown={(event) => {
+          event.stopPropagation();
+          skip();
+        }}
+        onWheel={skip}
+      />
+    </>
+  );
+}

@@ -6,7 +6,7 @@
   "license": "UNLICENSED",
   "type": "module",
   "engines": {
-    "node": ">=20.11"
+    "node": ">=22.13"
   },
   "scripts": {
     "dev": "concurrently -k -n server,client -c blue,magenta \"npm:dev:server\" \"npm:dev:client\"",
@@ -25,11 +25,13 @@
     "layout:viz": "tsx scripts/visualize-layout.ts",
     "viz:packer": "vite --config tools/packer-visualizer/vite.config.ts",
     "report:packer": "vitest run --config tools/packer-visualizer/report.config.ts",
-    "curation:reconcile": "tsx --env-file-if-exists=.env scripts/reconcile-curation.ts"
+    "curation:reconcile": "tsx --env-file-if-exists=.env scripts/reconcile-curation.ts",
+    "curation:migrate": "tsx --env-file-if-exists=.env scripts/curation-migrate.ts"
   },
   "dependencies": {
     "@fastify/static": "^7.0.4",
     "@tanstack/react-query": "^5.101.0",
+    "@techstark/opencv-js": "^4.10.0-release.1",
     "fastify": "^4.28.1",
     "pixi-viewport": "^6.0.3",
     "pixi.js": "^8.19.0",
@@ -43,8 +45,7 @@
   },
   "devDependencies": {
     "@playwright/test": "^1.60.0",
-    "@techstark/opencv-js": "^4.10.0-release.1",
-    "@types/node": "^20.14.10",
+    "@types/node": "^22.20.5",
     "@types/react": "^18.3.3",
     "@types/react-dom": "^18.3.0",
     "@types/three": "^0.181.0",

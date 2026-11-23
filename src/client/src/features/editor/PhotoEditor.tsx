@@ -20,7 +20,7 @@ import {
 } from '../../../../shared/api/editWarp.js';
 import { mediaOriginalPath } from '../../../../shared/api/media.js';
 import type { PhotoQueryRecord } from '../../../../shared/api/photos.js';
-import { fetchPhotoCamera } from '../../api/curation.js';
+import { usePhotoCamera } from '../../hooks/useCuration.js';
 import { CropOverlay } from './CropOverlay.js';
 import { centeredCrop, keepCropInside, type ScreenRect } from './cropMath.js';
 import { EditorScene } from './editorScene.js';
@@ -117,6 +117,8 @@ export interface PhotoEditorProps {
   /** Save the edit; a neutral edit means "back to the original". */
   onSave: (edit: PhotoEdit) => void;
   onRevert: () => void;
+  /** Run this Auto once the photo and its camera info have loaded, on the Crop tab. */
+  autoOnOpen?: AutoMode;
 }
 
 /**
@@ -126,34 +128,27 @@ export interface PhotoEditorProps {
  * changed.
  */
 export function PhotoEditor(props: PhotoEditorProps): JSX.Element {
-  const { photo, saving, error, onCancel, onSave, onRevert } = props;
+  const { photo, saving, error, onCancel, onSave, onRevert, autoOnOpen } = props;
   const stageRef = useRef<HTMLDivElement>(null);
   const sceneRef = useRef<EditorScene | null>(null);
   // Defaults first, so a recipe saved before a field existed still has it.
   const [edit, setEdit] = useState<PhotoEdit>(() => ({ ...NEUTRAL_EDIT, ...photo.edit }));
-  const [tab, setTab] = useState<Tab>(readStoredTab);
+  const [tab, setTab] = useState<Tab>(() => (autoOnOpen ? 'crop' : readStoredTab()));
   const [aspect, setAspect] = useState<Aspect>('free');
   const [frame, setFrame] = useState<ScreenRect | null>(null);
   const [size, setSize] = useState<{ width: number; height: number } | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [layoutTick, setLayoutTick] = useState(0);
   /** Focal length from the photo's EXIF: undefined while loading, null when unknown. */
-  const [cameraFocal, setCameraFocal] = useState<number | null | undefined>(undefined);
+  const cameraQuery = usePhotoCamera(photo.id);
+  const cameraFocal: number | null | undefined = cameraQuery.isPending
+    ? undefined
+    : (cameraQuery.data?.focal35 ?? null);
   const [autoBusy, setAutoBusy] = useState<AutoMode | null>(null);
   const [autoMessage, setAutoMessage] = useState<string | null>(null);
   /** The frame Auto found, in the turned photo, for "Crop to frame". */
   const [found, setFound] = useState<{ quad: Point[]; rotation: EditRotation; lens: number } | null>(null);
   const cropping = tab === 'crop';
-
-  useEffect(() => {
-    let live = true;
-    fetchPhotoCamera(photo.id)
-      .then((camera) => live && setCameraFocal(camera.focal35))
-      .catch(() => live && setCameraFocal(null));
-    return () => {
-      live = false;
-    };
-  }, [photo.id]);
 
   useEffect(() => {
     const stage = stageRef.current;
@@ -284,6 +279,14 @@ export function PhotoEditor(props: PhotoEditorProps): JSX.Element {
       setAutoBusy(null);
     }
   };
+
+  // Opened to fix tilt: straighten as soon as the photo and focal length are in.
+  const autoRanRef = useRef(false);
+  useEffect(() => {
+    if (!autoOnOpen || autoRanRef.current || !size || cameraFocal === undefined) return;
+    autoRanRef.current = true;
+    void runAuto(autoOnOpen);
+  });
 
   const canCropToFrame = found !== null && turned !== null && found.rotation === edit.rotation && found.lens === edit.lensDistortion;
   const cropToFrame = () => {

@@ -11,8 +11,8 @@
 // turn.
 
 import type { CameraState } from '../../state/camera.js';
-import type { PackedRow, PackedTile } from './packer.js';
-import { computeWrapAwareCameraTarget } from './signpostNavigation.js';
+import type { PackedRow, PackedTile } from '../layout/packer.js';
+import { computeWrapAwareCameraTarget } from '../../lib/signpostNavigation.js';
 
 export type FocusStepDirection = 'next' | 'previous';
 

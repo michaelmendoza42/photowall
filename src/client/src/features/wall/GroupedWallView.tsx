@@ -1,5 +1,5 @@
 import { WallCanvas, type WallCanvasProps } from './WallCanvas.js';
-import type { GroupedWallFoundation } from './groupedWall.js';
+import type { GroupedWallFoundation } from '../layout/groupedWall.js';
 
 export interface GroupedWallViewProps
   extends Omit<WallCanvasProps, 'groupedFoundation' | 'activeAlbumAreaCount'> {

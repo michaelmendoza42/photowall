@@ -1,6 +1,6 @@
 import type { CameraState } from '../../state/camera.js';
 import { wrapTravelOffset } from '../../state/camera.js';
-import type { GroupedWallFoundation } from './groupedWall.js';
+import type { GroupedWallFoundation } from '../layout/groupedWall.js';
 
 export type SignpostEdge = 'left' | 'right' | 'top' | 'bottom';
 

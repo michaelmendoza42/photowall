@@ -4,6 +4,9 @@
 progress.md
 scratch/*
 !scratch/README.md
+work/
+artifacts/
+.worktrees/
 
 # Node / build artifacts
 node_modules

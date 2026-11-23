@@ -24,6 +24,7 @@ import {
 } from '../../shared/api/photos.js';
 import type { PhotoEdit } from '../../shared/api/edits.js';
 import type { PhotoFrame } from '../../shared/api/curation.js';
+import type { PhotoReviewState } from '../../shared/api/review.js';
 
 export interface PageSliceInput {
   /** Snapshot-ordered photo list (must already be sorted). */
@@ -131,6 +132,7 @@ export function toQueryRecord(
     private?: boolean;
     featured?: boolean;
     frame?: PhotoFrame;
+    review?: PhotoReviewState;
   },
 ): PhotoQueryRecord {
   return {
@@ -150,5 +152,6 @@ export function toQueryRecord(
     ...(photo.private ? { private: true } : {}),
     ...(photo.featured ? { featured: true } : {}),
     ...(photo.frame ? { frame: photo.frame } : {}),
+    ...(photo.review ? { review: photo.review } : {}),
   };
 }

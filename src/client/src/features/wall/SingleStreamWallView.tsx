@@ -16,30 +16,29 @@ import {
 import {
 	computeHoverPopRect,
 	HOVER_RESUME_AFTER_WHEEL_MS,
-} from "./hoverPreview.js";
+} from "../layout/hoverPreview.js";
 import { WallHoverPopLayer } from "./WallHoverPop.js";
+import { FRAMED_HOVER_MIN_SCALE, gripAt, type LiftGrip } from "../layout/frameLift.js";
 import { useHoverCursorPan } from "./useHoverCursorPan.js";
 import { useWallFocusNavigator } from "./useWallFocusNavigator.js";
-import {
-	useCenterCameraOnLayout,
-	useTileFrames,
-	useRadialWallLayout,
-} from "./useRadialWallLayout.js";
-import { useCameraGlide } from "./useCameraGlide.js";
+import { useCenterCameraOnLayout, useTileFrames, useRadialWallLayout } from "./useRadialWallLayout.js";
+import { useCameraGlide } from "../../lib/useCameraGlide.js";
 import type { WallFocusNavigator } from "./focusNavigation.js";
 import { PixiWallSurface } from "./PixiWallSurface.js";
 import { wallPixelRatio, type PixiSceneTileInput } from "./pixiScene.js";
-import type { IntroWallSource } from "../intro/introSprites.js";
+import type { IntroWallSource } from "./intro/introSprites.js";
+import { WallSunlight } from "./WallSunlight.js";
 import { WallZoomControls } from "./WallZoomControls.js";
+import { ZoomDebugReadout } from "./ZoomDebugReadout.js";
 import { useTouchPinchZoom } from "./useTouchPinchZoom.js";
 import {
-	MAX_WALL_ZOOM,
-	MIN_WALL_ZOOM,
+	clampZoom,
+	DEFAULT_WALL_ZOOM,
 	stepZoom,
 	wheelZoom,
 	zoomAnchorDelta,
 	type ScreenPoint,
-} from "./zoomInput.js";
+} from "../../lib/zoomInput.js";
 import { useRafCameraPublisher } from "./useRafCameraPublisher.js";
 import { usePanMomentum } from "./usePanMomentum.js";
 import {
@@ -63,7 +62,7 @@ import { DEFAULT_OVERSCAN, type LayoutOverscan } from "../../state/layout.js";
 import {
 	resolveWallMediaSource,
 	type WallMediaSourceResolver,
-} from "./mediaSourceResolver.js";
+} from "../../lib/mediaSourceResolver.js";
 import {
 	panBy,
 	withViewport,
@@ -79,7 +78,7 @@ export interface SingleStreamWallViewProps {
 	photos: readonly PhotoQueryRecord[];
 	/**
 	 * Where the wall publishes itself as it stands, for the 3D walkthroughs
-	 * (see features/intro): a getter that reads its latest layout, camera and
+	 * (see features/wall/intro): a getter that reads its latest layout, camera and
 	 * tile decorations.
 	 */
 	walkSourceRef?: MutableRefObject<(() => IntroWallSource | null) | null>;
@@ -94,10 +93,19 @@ export interface SingleStreamWallViewProps {
 	onCameraChange: (next: CameraState) => void;
 	onDragStateChange?: (state: WallDragState) => void;
 	activeAlbumAreaCount?: number;
-	onPhotoOpen?: (photo: PhotoQueryRecord) => void;
+	/** Returns true when it opened the photo view, which then decides when the hover pop goes. */
+	onPhotoOpen?: (photo: PhotoQueryRecord) => boolean | void;
 	isModalOpen?: boolean;
+	/**
+	 * True while the photo view is opening and hasn't yet taken the photo
+	 * from its hover pop (it lifts a framed photo on from there): the pop
+	 * stays up until then, so no frame ever shows neither.
+	 */
+	keepHoverPop?: boolean;
 	/** Receives the focused view's next/previous handle for this wall. */
 	focusNavigatorRef?: React.MutableRefObject<WallFocusNavigator | null>;
+	/** Tiles picked up into the photo view: their spots on the wall show bare. */
+	liftedTileKeys?: readonly string[];
 	dragThresholdPx?: number;
 	mediaSourceResolver?: WallMediaSourceResolver;
 	/** Featured photos to draw as their album's hero tile. */
@@ -126,6 +134,10 @@ interface HoverPreviewState {
 	height: number;
 	/** The photo as drawn on the wall, which the pop grows from. */
 	tile: { left: number; top: number; width: number; height: number };
+	/** That rendered tile, whose spot a framed pop leaves bare as it lifts. */
+	tileKey: string | null;
+	/** Where the hand holds a framed pop: where the pointer came onto it. */
+	grip: LiftGrip;
 }
 
 interface RenderedTileInstance extends SingleStreamSceneTile {
@@ -152,6 +164,8 @@ export function SingleStreamWallView(
 		activeAlbumAreaCount = 1,
 		onPhotoOpen,
 		isModalOpen = false,
+		keepHoverPop = false,
+		liftedTileKeys = NO_LIFTED_TILES,
 		focusNavigatorRef,
 		selectionKey = "",
 		dragThresholdPx = DRAG_THRESHOLD_PX,
@@ -191,7 +205,7 @@ export function SingleStreamWallView(
 	const [hoverPreview, setHoverPreview] = useState<HoverPreviewState | null>(
 		null,
 	);
-	const [zoom, setZoom] = useState(1);
+	const [zoom, setZoom] = useState(DEFAULT_WALL_ZOOM);
 
 	const zoomRef = useRef(zoom);
 	useEffect(() => {
@@ -357,7 +371,7 @@ export function SingleStreamWallView(
 	const setZoomAtCenter = useCallback(
 		(nextZoom: number) => {
 			const rect = containerRef.current?.getBoundingClientRect();
-			applyZoom(Math.min(MAX_WALL_ZOOM, Math.max(MIN_WALL_ZOOM, nextZoom)), {
+			applyZoom(clampZoom(nextZoom), {
 				x: (rect?.width ?? 0) / 2,
 				y: (rect?.height ?? 0) / 2,
 			});
@@ -465,14 +479,17 @@ export function SingleStreamWallView(
 		);
 	}, [renderPlan.firstAppearanceIds]);
 
+	// Before paint, so the pop goes in the very frame the photo view's lift
+	// starts in.
+	useLayoutEffect(() => {
+		if (isModalOpen && !keepHoverPop) setHoverPreview(null);
+	}, [isModalOpen, keepHoverPop]);
+
 	useEffect(() => {
-		if (dragActive || isModalOpen) {
-			setHoverPreview(null);
-		}
 		if (isModalOpen) {
 			cancelPanMomentum();
 		}
-	}, [dragActive, isModalOpen, cancelPanMomentum]);
+	}, [isModalOpen, cancelPanMomentum]);
 
 	useEffect(() => {
 		if (
@@ -579,7 +596,9 @@ export function SingleStreamWallView(
 
 			cancelPanMomentum();
 			cancelFocusGlide();
-			setHoverPreview(null);
+			cancelHoverPan();
+			// The pop stays up through a press: a click lifts the frame on from
+			// it, and only a press that turns into a drag drops it.
 
 			const target = event.target as HTMLElement | null;
 			pressedPhotoIdRef.current =
@@ -608,7 +627,7 @@ export function SingleStreamWallView(
 				crossedThreshold: false,
 			});
 		},
-		[cancelFocusGlide, cancelPanMomentum],
+		[cancelFocusGlide, cancelHoverPan, cancelPanMomentum],
 	);
 
 	const handlePointerMove = useCallback(
@@ -630,6 +649,7 @@ export function SingleStreamWallView(
 				}
 
 				drag.crossedThreshold = true;
+				setHoverPreview(null);
 				dragStateChangeRef.current?.({
 					active: true,
 					crossedThreshold: true,
@@ -696,8 +716,7 @@ export function SingleStreamWallView(
 			if (!shouldOpenPhoto) return;
 			const photo = photosById.get(shouldOpenPhoto);
 			if (!photo) return;
-			setHoverPreview(null);
-			photoOpenRef.current?.(photo);
+			if (photoOpenRef.current?.(photo) !== true) setHoverPreview(null);
 		},
 		[flushCamera, photosById, startDragMomentum],
 	);
@@ -712,7 +731,7 @@ export function SingleStreamWallView(
 	);
 
 	const updateHoverPreview = useCallback(
-		(tileEl: HTMLDivElement, photoId: string) => {
+		(tileEl: HTMLDivElement, photoId: string, pointer: { x: number; y: number }) => {
 			if (!supportsFinePointerHover()) return;
 			if (
 				dragRef.current ||
@@ -735,12 +754,23 @@ export function SingleStreamWallView(
 					height: tileRect.height,
 				},
 				viewport: { width: window.innerWidth, height: window.innerHeight },
+				minScale: tileFrames.has(photoId) ? FRAMED_HOVER_MIN_SCALE : undefined,
 			});
 
 			if (previewRect.width <= 0 || previewRect.height <= 0) return;
 
+			const tileBox = {
+				left: tileRect.left,
+				top: tileRect.top,
+				width: tileRect.width,
+				height: tileRect.height,
+			};
+			const held = hoverPreviewRef.current;
 			setHoverPreview({
 				photo,
+				tileKey: tileEl.dataset["tileKey"] ?? null,
+				// Taken hold of where the pointer came on; moving within keeps it.
+				grip: held?.photo.id === photo.id ? held.grip : gripAt(tileBox, pointer),
 				left: previewRect.left,
 				top: previewRect.top,
 				width: previewRect.width,
@@ -754,7 +784,7 @@ export function SingleStreamWallView(
 			});
 			scheduleHoverPan(photo.id);
 		},
-		[scheduleHoverPan, isPanningForHover, isModalOpen, photosById, viewportSize.height, viewportSize.width],
+		[scheduleHoverPan, isPanningForHover, isModalOpen, photosById, tileFrames, viewportSize.height, viewportSize.width],
 	);
 
 	// During a hover slide the wall moves under a still cursor. Boundary
@@ -778,7 +808,7 @@ export function SingleStreamWallView(
 	const handleTilePointerEnter = useCallback(
 		(event: React.PointerEvent<HTMLDivElement>, photoId: string) => {
 			if (pointerHeldDuringHoverPan(event)) return;
-			updateHoverPreview(event.currentTarget, photoId);
+			updateHoverPreview(event.currentTarget, photoId, { x: event.clientX, y: event.clientY });
 		},
 		[pointerHeldDuringHoverPan, updateHoverPreview],
 	);
@@ -786,7 +816,7 @@ export function SingleStreamWallView(
 	const handleTilePointerMove = useCallback(
 		(event: React.PointerEvent<HTMLDivElement>, photoId: string) => {
 			if (pointerHeldDuringHoverPan(event)) return;
-			updateHoverPreview(event.currentTarget, photoId);
+			updateHoverPreview(event.currentTarget, photoId, { x: event.clientX, y: event.clientY });
 		},
 		[pointerHeldDuringHoverPan, updateHoverPreview],
 	);
@@ -799,10 +829,20 @@ export function SingleStreamWallView(
 		[pointerHeldDuringHoverPan],
 	);
 
+	// A framed photo's hover pop lifts off its spot, which shows bare
+	// behind it, as does a photo picked up into the photo view.
+	const hoveredFramedTileKey =
+		hoverPreview && tileFrames.has(hoverPreview.photo.id) ? hoverPreview.tileKey : null;
+	const bareTileKeys = hoveredFramedTileKey
+		? [...liftedTileKeys, hoveredFramedTileKey]
+		: liftedTileKeys;
+
 	return (
 		<div
 			className={spacing === "none" ? "wall-canvas" : "wall-canvas wall-canvas--hung"}
 			data-spacing={spacing}
+			data-lifted-tile={liftedTileKeys.join(" ") || undefined}
+			data-bare-tiles={bareTileKeys.join(" ") || undefined}
 			data-testid="wall-canvas"
 			data-mounted-rows={sceneModel.mountedRowCount}
 			data-total-rows={sceneModel.packed.rows.length}
@@ -828,14 +868,16 @@ export function SingleStreamWallView(
 			onPointerCancel={endDrag}
 		>
 			{spacing !== "none" && (
-				<div className="wall-sunlight" aria-hidden="true" data-testid="wall-sunlight">
-					<div className="wall-sunlight__window">
-						<div className="wall-sunlight__panes" />
-					</div>
-				</div>
+				<WallSunlight
+					cameraX={sceneModel.wrappedCameraX}
+					cameraY={sceneModel.wrappedCameraY}
+					worldWidth={worldWidth}
+					worldHeight={sceneModel.packed.contentHeight}
+					zoom={zoom}
+				/>
 			)}
 			<PixiWallSurface
-				tiles={sceneModel.pixiTiles.map(decorateTile)}
+				tiles={sceneModel.pixiTiles.flatMap((tile) => bareTileKeys.includes(tile.key) ? [] : [decorateTile(tile)])}
 				viewportWidth={viewportSize.width}
 				viewportHeight={viewportSize.height}
 				worldWidth={worldWidth}
@@ -848,6 +890,7 @@ export function SingleStreamWallView(
 				onZoomOut={() => changeZoom(1 / 1.25)}
 				onZoomIn={() => changeZoom(1.25)}
 			/>
+			<ZoomDebugReadout zoom={zoom} />
 
 			<div
 				className="wall-canvas__world wall-canvas__world--hit-targets"
@@ -913,6 +956,7 @@ function V2WallTile(props: {
 			className="wall-canvas__tile"
 			data-testid="wall-photo-tile"
 			data-photo-id={tile.photoId}
+			data-tile-key={tile.key}
 			data-appearance={shouldFadeOnMountRef.current ? "fresh" : "seen"}
 			style={tileStyle(tile.x, tile.y, tile.width, tile.height, tile.layer)}
 			onPointerEnter={(event) => onPointerEnter?.(event, tile.photoId)}
@@ -952,3 +996,5 @@ function supportsFinePointerHover(): boolean {
 function clamp(value: number, min: number, max: number): number {
 	return Math.min(max, Math.max(min, value));
 }
+
+const NO_LIFTED_TILES: readonly string[] = [];

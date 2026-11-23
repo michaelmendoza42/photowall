@@ -4,13 +4,13 @@
 import type { PhotoQueryRecord } from '../../src/shared/api/photos.js';
 import type { WallSpacing } from '../../src/shared/api/curation.js';
 import { mediaResourcePath } from '../../src/shared/api/media.js';
-import type { DecisionOption, GalleryTraceEvent } from '../../src/client/src/features/wall/galleryWall.js';
-import { galleryMouldingRatio } from '../../src/client/src/features/wall/featuredFrames.js';
-import { galleryFrameGeometry } from '../../src/client/src/features/wall/wallSpacing.js';
-import type { PackedTile } from '../../src/client/src/features/wall/packer.js';
-import { buildWallLayout, type WallLayout } from '../../src/client/src/features/wall/useRadialWallLayout.js';
-import { measureWall, type Seam } from '../../src/client/src/features/wall/wallMetrics.js';
-import { computeWorldWidth, WORLD_WIDTH_MIN } from '../../src/client/src/features/wall/worldWidth.js';
+import type { DecisionOption, GalleryTraceEvent } from '../../src/client/src/features/layout/galleryWall.js';
+import { galleryMouldingRatio } from '../../src/client/src/features/layout/featuredFrames.js';
+import { galleryFrameGeometry } from '../../src/client/src/features/layout/wallSpacing.js';
+import type { PackedTile } from '../../src/client/src/features/layout/packer.js';
+import { buildWallLayout, type WallLayout } from '../../src/client/src/features/layout/wallLayout.js';
+import { measureWall, type Seam } from '../../src/client/src/features/layout/wallMetrics.js';
+import { computeWorldWidth, WORLD_WIDTH_MIN } from '../../src/client/src/features/layout/worldWidth.js';
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 const canvas = $<HTMLCanvasElement>('canvas');

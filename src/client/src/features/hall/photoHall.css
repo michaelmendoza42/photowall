@@ -1,0 +1,126 @@
+.photo-hall {
+  position: fixed;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+  inset: 0;
+  background: #b9d2ea;
+  color: #1f2328;
+  font-family: inherit;
+  overflow: hidden;
+}
+
+.photo-hall__viewport {
+  position: absolute;
+  inset: 0;
+}
+
+.photo-hall__viewport canvas {
+  display: block;
+  /* The hall handles drags and pinches itself; the page must not scroll or zoom. */
+  touch-action: none;
+}
+
+.photo-hall--message {
+  display: grid;
+  place-content: center;
+  gap: 12px;
+  text-align: center;
+}
+
+.photo-hall--message a,
+.photo-hall__back {
+  color: inherit;
+}
+
+.photo-hall__overlay {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  gap: 14px;
+  padding: 16px;
+  background: rgba(20, 24, 30, 0.38);
+  color: #f6f3ec;
+  text-align: center;
+}
+
+.photo-hall__enter {
+  font: inherit;
+  font-size: 1.25rem;
+  padding: 14px 28px;
+  border: 1px solid rgba(255, 255, 255, 0.7);
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.14);
+  color: inherit;
+  cursor: pointer;
+}
+
+.photo-hall__enter:hover {
+  background: rgba(255, 255, 255, 0.26);
+}
+
+.photo-hall__keys,
+.photo-hall__count {
+  margin: 0;
+  opacity: 0.9;
+}
+
+.photo-hall__keys kbd {
+  display: inline-block;
+  min-width: 1.6em;
+  padding: 1px 6px;
+  border: 1px solid rgba(255, 255, 255, 0.55);
+  border-radius: 4px;
+  font: inherit;
+  font-size: 0.85em;
+}
+
+.photo-hall__crosshair {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 6px;
+  height: 6px;
+  margin: -3px 0 0 -3px;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.8);
+  box-shadow: 0 0 2px rgba(0, 0, 0, 0.6);
+  pointer-events: none;
+}
+
+.photo-hall__exit {
+  position: absolute;
+  top: max(12px, env(safe-area-inset-top));
+  left: max(12px, env(safe-area-inset-left));
+  width: 44px;
+  height: 44px;
+  border: 1px solid rgba(255, 255, 255, 0.7);
+  border-radius: 50%;
+  background: rgba(20, 24, 30, 0.45);
+  color: #f6f3ec;
+  font-size: 1.1rem;
+  cursor: pointer;
+}
+
+.photo-hall__shape {
+  display: inline-flex;
+  border: 1px solid rgba(255, 255, 255, 0.6);
+  border-radius: 999px;
+  overflow: hidden;
+}
+
+.photo-hall__shape-option {
+  font: inherit;
+  padding: 6px 16px;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+}
+
+.photo-hall__shape-option[aria-checked='true'] {
+  background: rgba(255, 255, 255, 0.85);
+  color: #1f2328;
+}

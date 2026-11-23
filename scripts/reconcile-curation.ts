@@ -1,6 +1,7 @@
 /**
- * Re-key stars, private flags, edits, album settings and share links after
- * reorganizing the photo library on disk. See src/server/curation/reconcile.ts
+ * Re-key every path-keyed curation file (stars, private, featured, reviewed,
+ * flagged, edits, frames, review-scan results, album settings and share
+ * links) after reorganizing the photo library on disk. See src/server/curation/reconcile.ts
  * for the matching rules.
  *
  *   npm run curation:reconcile                 # dry run: report only
@@ -20,8 +21,12 @@ import { createReadStream, promises as fs } from 'node:fs';
 import path from 'node:path';
 import { isHiddenName, isSupportedImageFilename } from '../src/server/scanner/supported.js';
 import {
+  PATH_RECORDS,
+  PATH_SETS,
   planReconcile,
   type CurationState,
+  type PathRecord,
+  type PathSet,
   type FileFingerprint,
   type LibraryIndex,
 } from '../src/server/curation/reconcile.js';
@@ -39,6 +44,14 @@ async function main(): Promise<void> {
   const args = parseArgs(process.argv.slice(2));
   const dataRoot = path.resolve(process.env.PHOTO_WALL_HOST_DATA_PATH ?? '.photo-wall-data');
   const curationRoot = path.resolve(args.curation ?? path.join(dataRoot, 'curation'));
+  if (await fs.access(path.join(curationRoot, 'curation.db')).then(() => true, () => false)) {
+    // The JSON files below are only a pre-database backup now.
+    console.log(
+      'This curation folder uses curation.db: every scan matches moved photos and folders on its own,\n' +
+        'so there is nothing to reconcile. The JSON files here are a backup from before curation.db.',
+    );
+    return;
+  }
   const dataSnapshot = path.join(dataRoot, 'snapshot.json');
   const libraryRoot = path.resolve(
     args.library ??
@@ -62,23 +75,44 @@ async function main(): Promise<void> {
   const recorded = (await readJson(path.join(curationRoot, INDEX_FILE))) as { photos?: Record<string, [number, number]> } | null;
   for (const [p, [size, mtimeMs]] of Object.entries(recorded?.photos ?? {})) previous.set(p, { size, mtimeMs });
 
-  const files = {
+  const setFiles: Record<PathSet, string> = {
     starred: path.join(curationRoot, 'starred.json'),
     private: path.join(curationRoot, 'private.json'),
-    edits: path.join(curationRoot, 'edits.json'),
-    albums: path.join(curationRoot, 'albums.json'),
+    featured: path.join(curationRoot, 'featured.json'),
+    reviewed: path.join(curationRoot, 'reviewed.json'),
+    flagged: path.join(curationRoot, 'flagged.json'),
   };
-  const starredBody = (await readJson(files.starred)) as { photos: string[] } | null;
-  const privateBody = (await readJson(files.private)) as { photos: string[] } | null;
-  const editsBody = (await readJson(files.edits)) as { edits: Record<string, unknown> } | null;
-  const albumsBody = (await readJson(files.albums)) as { onDisplay: string[]; defaultView: string[] } | null;
+  // [file, key holding the record, written compact like the server does]
+  const recordFiles: Record<PathRecord, [string, string, boolean]> = {
+    edits: [path.join(curationRoot, 'edits.json'), 'edits', false],
+    frames: [path.join(curationRoot, 'frames.json'), 'frames', false],
+    legacyFeaturedFrames: [path.join(curationRoot, 'featured-frames.json'), 'frames', false],
+    reviewScan: [path.join(curationRoot, 'review-scan.json'), 'photos', true],
+  };
+  const albumsFile = path.join(curationRoot, 'albums.json');
+
+  const setBodies = Object.fromEntries(
+    await Promise.all(PATH_SETS.map(async (name) => [name, (await readJson(setFiles[name])) as { photos: string[] } | null])),
+  ) as Record<PathSet, { photos: string[] } | null>;
+  const recordBodies = Object.fromEntries(
+    await Promise.all(
+      PATH_RECORDS.map(async (name) => [name, (await readJson(recordFiles[name][0])) as Record<string, unknown> | null]),
+    ),
+  ) as Record<PathRecord, Record<string, unknown> | null>;
+  const albumsBody = (await readJson(albumsFile)) as { onDisplay: string[]; defaultView: string[] } | null;
   const shareFiles = await listJson(path.join(curationRoot, 'shares'));
   const shareBodies = await Promise.all(shareFiles.map(async (f) => (await readJson(f)) as ShareBody));
 
+  const sets = Object.fromEntries(PATH_SETS.map((name) => [name, new Set(setBodies[name]?.photos ?? [])])) as Record<
+    PathSet,
+    Set<string>
+  >;
+  const records = Object.fromEntries(
+    PATH_RECORDS.map((name) => [name, (recordBodies[name]?.[recordFiles[name][1]] as Record<string, unknown>) ?? {}]),
+  ) as Record<PathRecord, Record<string, unknown>>;
   const state: CurationState = {
-    starred: new Set(starredBody?.photos ?? []),
-    private: new Set(privateBody?.photos ?? []),
-    edits: editsBody?.edits ?? {},
+    ...sets,
+    ...records,
     onDisplay: albumsBody?.onDisplay ?? [],
     defaultView: albumsBody?.defaultView ?? [],
     shares: shareBodies,
@@ -104,22 +138,34 @@ async function main(): Promise<void> {
   const stamp = new Date().toISOString().replace(/[:.]/g, '-');
   const backupDir = path.join(curationRoot, 'backups', `reconcile-${stamp}`);
   await fs.mkdir(path.join(backupDir, 'shares'), { recursive: true });
-  for (const f of [...Object.values(files), ...shareFiles]) {
+  const allFiles = [...Object.values(setFiles), ...Object.values(recordFiles).map(([f]) => f), albumsFile, ...shareFiles];
+  for (const f of allFiles) {
     const rel = path.relative(curationRoot, f);
     await fs.copyFile(f, path.join(backupDir, rel)).catch(() => undefined);
   }
 
   const { next } = plan;
-  if (starredBody) await writeIfChanged(files.starred, starredBody, { ...starredBody, photos: [...next.starred].sort() });
-  if (privateBody) await writeIfChanged(files.private, privateBody, { ...privateBody, photos: [...next.private].sort() });
-  if (editsBody) await writeIfChanged(files.edits, editsBody, { ...editsBody, edits: next.edits });
+  for (const name of PATH_SETS) {
+    const body = setBodies[name];
+    if (body) await writeIfChanged(setFiles[name], body, { ...body, photos: [...next[name]].sort() });
+  }
+  for (const name of PATH_RECORDS) {
+    const body = recordBodies[name];
+    const [file, key, compact] = recordFiles[name];
+    if (body) await writeIfChanged(file, body, { ...body, [key]: next[name] }, compact);
+  }
   if (albumsBody) {
-    await writeIfChanged(files.albums, albumsBody, { ...albumsBody, onDisplay: next.onDisplay, defaultView: next.defaultView });
+    await writeIfChanged(albumsFile, albumsBody, { ...albumsBody, onDisplay: next.onDisplay, defaultView: next.defaultView });
   }
   for (const [i, file] of shareFiles.entries()) {
     const before = shareBodies[i]!;
     const after = next.shares[i]!;
-    await writeIfChanged(file, before, { ...before, folders: after.folders, excludeFolders: after.excludeFolders, anchorPhotoId: after.anchorPhotoId });
+    await writeIfChanged(
+      file,
+      before,
+      { ...before, folders: after.folders, excludeFolders: after.excludeFolders, anchorPhotoId: after.anchorPhotoId },
+      'share',
+    );
   }
 
   const index = {
@@ -143,21 +189,43 @@ interface ShareBody {
   [key: string]: unknown;
 }
 
+const TAGS: Record<PathSet | PathRecord, string> = {
+  starred: 'star',
+  private: 'private',
+  featured: 'featured',
+  reviewed: 'reviewed',
+  flagged: 'flagged',
+  edits: 'edit',
+  frames: 'frame',
+  legacyFeaturedFrames: 'old-frame',
+  reviewScan: 'scan',
+};
+
 function report(state: CurationState, plan: Awaited<ReturnType<typeof planReconcile>>): void {
-  const curated = new Set([...state.starred, ...state.private, ...Object.keys(state.edits)]);
-  const tags = (p: string): string =>
-    [state.starred.has(p) && 'star', state.private.has(p) && 'private', p in state.edits && 'edit'].filter(Boolean).join(',');
+  const tagsOf = (p: string): string[] => [
+    ...PATH_SETS.filter((name) => state[name].has(p)).map((name) => TAGS[name]),
+    ...PATH_RECORDS.filter((name) => p in state[name]).map((name) => TAGS[name]),
+  ];
+  const tags = (p: string): string => tagsOf(p).join(',');
+  // Scan results are rebuildable: count them, list only photos with other curation.
+  const listed = (p: string): boolean => tagsOf(p).some((t) => t !== TAGS.reviewScan);
 
-  const rows = [...plan.photos].filter(([p]) => curated.has(p));
-  const moved = rows.filter(([, r]) => r.kind === 'moved');
-  const ambiguous = rows.filter(([, r]) => r.kind === 'ambiguous');
-  const missing = rows.filter(([, r]) => r.kind === 'missing');
+  const rows = [...plan.photos].filter(([p]) => tagsOf(p).length > 0);
+  const shown = rows.filter(([p]) => listed(p));
+  const scanOnly = rows.filter(([p]) => !listed(p));
+  const count = (kind: string) => scanOnly.filter(([, r]) => r.kind === kind).length;
 
-  console.log(`\nPhotos with curation at an old path: ${rows.length}`);
-  for (const [p, r] of moved) if (r.kind === 'moved') console.log(`  moved     [${tags(p)}] ${p}\n         -> ${r.to.join('\n         -> ')}   (${r.how})`);
-  for (const [p, r] of ambiguous) if (r.kind === 'ambiguous') console.log(`  AMBIGUOUS [${tags(p)}] ${p}\n         ?? ${r.candidates.join('\n         ?? ')}`);
-  for (const [p] of missing) console.log(`  MISSING   [${tags(p)}] ${p}  (kept as is)`);
-  for (const c of plan.editConflicts) console.log(`  EDIT KEPT ${c.to} already has an edit; not overwritten by ${c.from}`);
+  console.log(`\nPhotos with curation at an old path: ${shown.length}`);
+  for (const [p, r] of shown) if (r.kind === 'moved') console.log(`  moved     [${tags(p)}] ${p}\n         -> ${r.to.join('\n         -> ')}   (${r.how})`);
+  for (const [p, r] of shown) if (r.kind === 'ambiguous') console.log(`  AMBIGUOUS [${tags(p)}] ${p}\n         ?? ${r.candidates.join('\n         ?? ')}`);
+  for (const [p, r] of shown) if (r.kind === 'missing') console.log(`  MISSING   [${tags(p)}] ${p}  (kept as is)`);
+  if (scanOnly.length > 0) {
+    console.log(`Review-scan results only: ${count('moved')} moved, ${count('ambiguous')} ambiguous, ${count('missing')} missing (kept as is)`);
+  }
+  for (const c of plan.conflicts) {
+    const what = c.file === 'featured' ? `${path.posix.dirname(c.to)} already has featured photo ${c.to}` : `${c.to} already has ${TAGS[c.file]} data`;
+    console.log(`  KEPT      ${c.from}: ${what}; not overwritten`);
+  }
 
   if (plan.folders.size > 0) {
     console.log(`\nFolders in album settings or share links that no longer exist: ${plan.folders.size}`);
@@ -210,11 +278,12 @@ async function listJson(dir: string): Promise<string[]> {
   return names.filter((n) => n.endsWith('.json')).sort().map((n) => path.join(dir, n));
 }
 
-async function writeIfChanged(file: string, before: unknown, after: unknown): Promise<void> {
+async function writeIfChanged(file: string, before: unknown, after: unknown, layout: boolean | 'share' = false): Promise<void> {
   if (JSON.stringify(before) === JSON.stringify(after)) return;
   // Same layout the server writes, so diffs stay readable.
-  const pretty = path.dirname(file).endsWith('shares') ? JSON.stringify(after) : `${JSON.stringify(after, null, 2)}\n`;
-  await writeAtomically(file, pretty);
+  const text =
+    layout === 'share' ? JSON.stringify(after) : layout ? `${JSON.stringify(after)}\n` : `${JSON.stringify(after, null, 2)}\n`;
+  await writeAtomically(file, text);
   console.log(`wrote     ${file}`);
 }
 

@@ -8,15 +8,16 @@ Current React + TypeScript + Vite frontend.
 - `index.html` — Vite root document
 - `src/main.tsx` — client entrypoint
 - `src/App.tsx` — app shell wiring
-- `src/app/` — React Query providers and shared app setup
+- `src/app/` — React Query providers, shared app setup, and `routes.ts` (the route parser; the only place that writes the address bar)
 - `src/api/` — HTTP client helpers for library, photo, curation and share routes
-- `src/hooks/` — query hooks for library status/facets, photo pagination, and curation
+- `src/hooks/` — query hooks for library status/facets, photo pagination, curation and shares (the only callers of `src/api/`)
 - `src/state/` — camera, filter, focused-photo, and layout state helpers
 - `src/features/controls/` — album picker, share link and curator controls UI
-- `src/features/debug/` — dev-only overlay diagnostics
 - `src/features/editor/` — the curator's light photo editor: Pixi preview scene, crop frame overlay and pure crop math
 - `src/features/modal/` — focused-photo lightbox adapter and related tests
-- `src/features/wall/` — wall shell orchestration, `SingleStreamWallView.tsx`, `GroupedWallView.tsx`, `activeAlbumAreaCount.ts`, layout/packing helpers, the Pixi surface, the DOM hit-target bridge, hover/signpost logic, and related tests
+- `src/features/layout/` — the pure layout core (packers, wall layout, album areas, frame geometry, lift physics, wall metrics), no React, Pixi or three.js
+- `src/features/wall/` — `WallShell.tsx` (the composition root) and its hooks in `shell/`, `SingleStreamWallView.tsx`, `GroupedWallView.tsx`, the Pixi surface, the DOM hit-target bridge, hover/signpost logic, and related tests
+- `src/lib/` — helpers several features share: canvas frame drawing, wall-tile DOM lookup, zoom input, camera glide, frame sides
 - `src/styles/` — global app and wall styling
 
 ## Changelog

@@ -1,6 +1,6 @@
 import type { LayoutOverscan } from '../../state/layout.js';
 import { wrapTravelOffset } from '../../state/camera.js';
-import type { PackedTile, PackerResult } from './packer.js';
+import type { PackedTile, PackerResult } from '../layout/packer.js';
 import {
   computeWrappedAxisCopies,
   computeWrappedVisibleRowSegments,

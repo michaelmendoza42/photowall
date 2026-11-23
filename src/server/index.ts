@@ -7,6 +7,8 @@ import { registerLibraryRoutes } from './routes/library.js';
 import { registerMediaRoutes } from './routes/media.js';
 import { registerPhotoRoutes } from './routes/photos.js';
 import { registerCurationRoutes } from './routes/curation.js';
+import { registerReviewRoutes } from './routes/review.js';
+import { ReviewScanner } from './review/scanner.js';
 import { registerClientStatic } from './services/static-client.js';
 import { DerivativeService } from './media/derivative-service.js';
 import { DerivativeWarmer } from './media/derivative-warmer.js';
@@ -100,6 +102,7 @@ async function main(): Promise<void> {
     curationRoot,
     curatorPin: config.curatorPin,
     libraryWrites: config.libraryWrites,
+    log: (message, detail) => app.log.info(detail ?? {}, message),
   });
   try {
     await curationService.initialize();
@@ -113,7 +116,7 @@ async function main(): Promise<void> {
     }
     throw error;
   }
-  const setupCode = curationService.getSetupCode();
+  const setupCode = curationService.auth.getSetupCode();
   if (setupCode) {
     app.log.warn(
       { setupCode, setupCodeFile: curationService.getPaths().setupCodeFile },
@@ -121,7 +124,7 @@ async function main(): Promise<void> {
     );
   }
   const shareService = new ShareService(curationService.getPaths().sharesDir);
-  // Another server sharing the curation folder may have changed settings.
+  // Another process (a second server, or a script) may have changed curation.
   app.addHook('onRequest', async () => {
     await curationService.refreshIfChanged().catch((err) =>
       app.log.warn({ err }, 'could not re-read curation settings'),
@@ -148,13 +151,21 @@ async function main(): Promise<void> {
     derivatives: derivativeService,
     curation: curationService,
   });
+  // Runs only when the curator starts a scan.
+  const reviewScanner = new ReviewScanner({
+    library: libraryService,
+    curation: curationService,
+    derivatives: derivativeService,
+    logger: app.log,
+  });
+  await registerReviewRoutes(app, { curation: curationService, scanner: reviewScanner });
 
   // Pre-generate overview thumbnails in the background so panning hits the
   // cache instead of decoding full-size originals on demand.
   const derivativeWarmer = new DerivativeWarmer({
     derivatives: derivativeService,
     logger: app.log,
-    editFor: (relativePath) => curationService.editFor(relativePath),
+    editFor: (photoId) => curationService.editFor(photoId),
   });
   const startWarmUp = (snapshot: PersistedSnapshot) => {
     if (!config.prewarmDerivatives) return;
