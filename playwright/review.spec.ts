@@ -124,7 +124,7 @@ test('flag mode flags photos with a click, and the queue reviews them in the pho
   const bar = page.getByTestId('focused-photo-review');
   await expect(bar.getByTestId('focused-photo-edit')).toBeVisible();
   await expect(bar.getByTestId('review-auto-straighten')).toBeVisible();
-  await expect(page.locator('.focused-photo__curator')).toHaveCount(0);
+  await expect(page.getByTestId('focused-photo-edit')).toHaveCount(1);
   await expect(bar.getByTestId('review-processed')).toHaveCount(0);
   await expect(bar.getByTestId('review-done-next')).toHaveText('Processed · next ›');
 

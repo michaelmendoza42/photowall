@@ -159,6 +159,7 @@ test('the curator hides a photo by moving it into _hidden, and can undo', async 
   const photoId = await tile.getAttribute('data-photo-id');
   const photo = await photoById(page.request, photoId!);
   await tile.click();
+  await openPhotoMenu(page);
   await page.getByTestId('focused-photo-hide').click();
 
   const toast = page.getByTestId('curation-toast');
@@ -193,6 +194,7 @@ test('the curator crops and brightens a photo; the file itself is never changed'
   const photo = await photoById(page.request, photoId);
   const originalBytes = await fs.readFile(path.join(libraryRoot, photo.relativePath));
   await tile.click();
+  await openPhotoMenu(page);
   await page.getByTestId('focused-photo-edit').click();
   const editor = page.getByTestId('photo-editor');
   await expect(editor).toBeVisible();
@@ -290,6 +292,7 @@ test('closing the editor leaves the wall drawing', async ({ page }) => {
   await (await pickCenteredTile(page)).click();
   const editor = page.getByTestId('photo-editor');
   for (let round = 0; round < 2; round += 1) {
+    await openPhotoMenu(page);
     await page.getByTestId('focused-photo-edit').click();
     await expect(page.getByTestId('photo-editor-stage')).not.toContainText('Loading photo');
     // Crop the first time, then the last tab used.
@@ -322,6 +325,7 @@ test('the curator corrects perspective and lens; the server renders the correcte
   const photo = await photoById(page.request, photoId);
   const originalBytes = await fs.readFile(path.join(libraryRoot, photo.relativePath));
   await tile.click();
+  await openPhotoMenu(page);
   await page.getByTestId('focused-photo-edit').click();
   const editor = page.getByTestId('photo-editor');
   await expect(page.getByTestId('photo-editor-stage')).not.toContainText('Loading photo');
@@ -416,6 +420,13 @@ async function closeControls(page: Page): Promise<void> {
 }
 
 /** The curator's own menu: review, defaults, guests, Lock. */
+/** Opens the photo view's menu (details and the curator's buttons) if it's closed. */
+async function openPhotoMenu(page: Page): Promise<void> {
+  const button = page.getByTestId('focused-photo-menu');
+  if ((await button.getAttribute('aria-expanded')) !== 'true') await button.click();
+  await expect(page.getByTestId('photo-menu')).toBeVisible();
+}
+
 async function openCuratorMenu(page: Page): Promise<void> {
   await page.getByTestId('curator-menu-trigger').click();
   await expect(page.getByTestId('curator-menu-panel')).toBeVisible();
@@ -497,6 +508,15 @@ test('the curator stars photos into Favorites, which viewers can pick', async ({
   const tile = await pickCenteredTile(page);
   const photoId = await tile.getAttribute('data-photo-id');
   await tile.click();
+  // The curator's buttons wait in the photo menu, with the review ones.
+  await expect(page.getByTestId('focused-photo-modal')).toBeVisible();
+  await expect(page.getByTestId('focused-photo-star')).toHaveCount(0);
+  await expect(page.getByTestId('review-flag')).toHaveCount(0);
+  await openPhotoMenu(page);
+  const actions = page.getByTestId('photo-menu-actions');
+  await expect(actions.getByTestId('focused-photo-edit')).toBeVisible();
+  await expect(actions.getByTestId('review-flag')).toBeVisible();
+  await expect(page.getByTestId('photo-info-panel')).toBeVisible();
   const star = page.getByTestId('focused-photo-star');
   await expect(star).toHaveAttribute('data-starred', 'false');
   await star.click();
@@ -556,6 +576,7 @@ test('in Favorites, a photo shows its album and unstarring takes it off the wall
   const openedId = (await tile.getAttribute('data-photo-id'))!;
   const opened = openedId === first.id ? first : second;
   await tile.click();
+  await openPhotoMenu(page);
   const star = page.getByTestId('focused-photo-star');
   await expect(star).toHaveAttribute('data-starred', 'true');
   await expect(page.getByTestId('focused-photo-album')).toHaveText(
@@ -586,6 +607,7 @@ test('a private photo stays where it is but guests never see it', async ({ page,
   const photoId = (await tile.getAttribute('data-photo-id'))!;
   const photo = await photoById(page.request, photoId);
   await tile.click();
+  await openPhotoMenu(page);
   const toggle = page.getByTestId('focused-photo-private');
   await expect(toggle).toHaveAttribute('data-private', 'false');
   await toggle.click();
@@ -619,6 +641,7 @@ test('the curator features one photo per album in a frame, confirming before rep
   const firstId = (await tile.getAttribute('data-photo-id'))!;
   const first = await photoById(page.request, firstId);
   await tile.click();
+  await openPhotoMenu(page);
   const modal = page.getByTestId('focused-photo-modal');
   const button = page.getByTestId('focused-photo-featured');
   const picker = page.getByTestId('frame-picker');
@@ -714,6 +737,7 @@ test('the curator features one photo per album in a frame, confirming before rep
   // Unfeaturing is in the same picker.
   await hero.click({ force: true });
   await expect(modal).toHaveAttribute('data-photo-id', secondId);
+  await openPhotoMenu(page);
   await button.click();
   await page.getByTestId('frame-unfeature').click();
   await expect(button).toHaveAttribute('data-featured', 'false');
@@ -745,6 +769,7 @@ test('the curator hangs the wall with spacing and frames; guests start there and
   const tile = await pickCenteredTile(page);
   const photoId = (await tile.getAttribute('data-photo-id'))!;
   await tile.click();
+  await openPhotoMenu(page);
   await page.getByTestId('focused-photo-frame-pick').click();
   const picker = page.getByTestId('frame-picker');
   await expect(picker).toHaveAttribute('data-mode', 'frame');
@@ -844,6 +869,7 @@ test('fancy frames are their own group, and random frames can come from them', a
   const frame = page.getByTestId('focused-photo-frame');
 
   // The picker lists the fancy frames apart from the standard ones.
+  await openPhotoMenu(page);
   await page.getByTestId('focused-photo-frame-pick').click();
   const standardGroup = page.getByTestId('frame-group-standard');
   const fancyGroup = page.getByTestId('frame-group-fancy');
@@ -917,6 +943,7 @@ test('the curator previews the wall as a guest and keeps curating', async ({ pag
 
   // Photos still open with the curator's buttons.
   await (await pickCenteredTile(page)).click();
+  await openPhotoMenu(page);
   await expect(page.getByTestId('focused-photo-star')).toBeVisible();
   await page.getByTestId('focused-photo-close').click();
 
@@ -1000,6 +1027,7 @@ test('making a photo private keeps the curator where they were on the wall', asy
 
   await (await pickCenteredTile(page)).click();
   const before = await settled();
+  await openPhotoMenu(page);
   const toggle = page.getByTestId('focused-photo-private');
   for (const next of ['true', 'false']) {
     const refetched = page.waitForResponse((res) => res.url().includes('/api/photos'));

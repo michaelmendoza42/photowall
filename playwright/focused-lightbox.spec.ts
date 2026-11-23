@@ -133,7 +133,7 @@ test.describe('focused-photo lightbox flow', () => {
     await expect.poll(() => distanceFromViewportCenter(page, lastId)).toBeLessThan(3);
   });
 
-  test('the (i) shows the photo details: a loose album name, never a folder path or location', async ({
+  test('the photo menu shows the photo details: a loose album name, never a folder path or location', async ({
     page,
   }) => {
     const wall = page.getByTestId('wall-canvas');
@@ -143,12 +143,21 @@ test.describe('focused-photo lightbox flow', () => {
     await tile.click();
     await expect(page.getByTestId('focused-photo-modal')).toBeVisible();
 
-    const button = page.getByTestId('focused-photo-info');
+    // Closed at first, behind one button at the bottom right.
+    const button = page.getByTestId('focused-photo-menu');
+    const menu = page.getByTestId('photo-menu');
     await expect(button).toHaveAttribute('aria-expanded', 'false');
+    await expect(menu).toHaveCount(0);
+    const box = (await button.boundingBox())!;
+    const viewport = page.viewportSize()!;
+    expect(box.x + box.width).toBeGreaterThan(viewport.width - 60);
+    expect(box.y + box.height).toBeGreaterThan(viewport.height - 60);
     await button.click();
     const panel = page.getByTestId('photo-info-panel');
     await expect(panel).toBeVisible();
     await expect(button).toHaveAttribute('aria-expanded', 'true');
+    // A guest gets details and no curator buttons.
+    await expect(page.getByTestId('photo-menu-actions')).toHaveCount(0);
 
     const listed = (await (await page.request.get('/api/photos?limit=5000')).json()) as {
       photos: { id: string; directoryPath: string }[];
@@ -169,6 +178,16 @@ test.describe('focused-photo lightbox flow', () => {
     await page.keyboard.press('ArrowRight');
     await expect(page.getByTestId('focused-photo-modal')).not.toHaveAttribute('data-photo-id', photoId);
     await expect(page.getByTestId('photo-info-panel')).toBeVisible();
+
+    // Escape and a tap beside the photo dismiss the menu, not the photo.
+    await page.keyboard.press('Escape');
+    await expect(menu).toHaveCount(0);
+    await expect(page.getByTestId('focused-photo-modal')).toBeVisible();
+    await button.click();
+    await expect(menu).toBeVisible();
+    await page.getByTestId('focused-photo-backdrop').click({ position: { x: 5, y: 5 } });
+    await expect(menu).toHaveCount(0);
+    await expect(page.getByTestId('focused-photo-modal')).toBeVisible();
   });
 });
 

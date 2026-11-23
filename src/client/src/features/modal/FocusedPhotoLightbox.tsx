@@ -45,7 +45,7 @@ import {
 import { useFramePickUp, type FramePickUp } from './useFramePickUp.js';
 import { FrameSides } from '../../lib/FrameSides.js';
 import type { ReviewFlag } from '../../../../shared/api/review.js';
-import { PhotoInfoPanel } from './PhotoInfoPanel.js';
+import { PhotoMenu } from './PhotoMenu.js';
 
 export interface FocusedPhotoLightboxProps {
   photo: PhotoQueryRecord;
@@ -545,8 +545,8 @@ export function FocusedPhotoLightbox(
   } = props;
 
   const [pickerMode, setPickerMode] = useState<'feature' | 'frame' | null>(null);
-  // The (i) details panel stays open while stepping through photos.
-  const [infoOpen, setInfoOpen] = useState(false);
+  // The photo menu (details and actions) stays open while stepping through photos.
+  const [menuOpen, setMenuOpen] = useState(false);
   const framePickerOpen = pickerMode !== null;
   const setFramePickerOpen = (open: boolean) => {
     if (!open) setPickerMode(null);
@@ -576,6 +576,13 @@ export function FocusedPhotoLightbox(
         }
         return;
       }
+      if (event.key === 'Escape' && menuOpen) {
+        // Escape dismisses the menu first, then the photo.
+        event.preventDefault();
+        event.stopPropagation();
+        setMenuOpen(false);
+        return;
+      }
       if ((event.key === 'r' || event.key === 'R') && curatorAction && !curatorAction.pending) {
         event.preventDefault();
         curatorAction.onRun();
@@ -601,7 +608,7 @@ export function FocusedPhotoLightbox(
         review.onAutoStraighten();
       } else if (event.key === 'i' || event.key === 'I') {
         event.preventDefault();
-        setInfoOpen((open) => !open);
+        setMenuOpen((open) => !open);
       } else if (event.key === 'Escape' && pickUp) {
         // Hung back on the wall rather than the lightbox's own fade.
         event.preventDefault();
@@ -623,6 +630,7 @@ export function FocusedPhotoLightbox(
     curatorPrivate,
     curatorStar,
     framePickerOpen,
+    menuOpen,
     onEdit,
     onNext,
     onPrevious,
@@ -630,7 +638,8 @@ export function FocusedPhotoLightbox(
     review,
   ]);
 
-  // In the review queue the curator's buttons sit in the bar at the bottom.
+  // In the review queue the curator's buttons sit in the bar at the bottom;
+  // otherwise they're in the photo menu.
   const inQueue = review?.queue !== undefined;
   const hasCuratorButtons = Boolean(
     curatorAction || curatorStar || curatorFeatured || curatorFrame || curatorPrivate || onEdit,
@@ -730,6 +739,58 @@ export function FocusedPhotoLightbox(
                 {curatorAction.kind === 'hide' ? 'Hide' : 'Restore'}
               </button>
             )}
+    </>
+  );
+
+  const reviewFlagChips = review?.flags.map((flag) => (
+    <span key={flag} className="focused-photo__review-flag" data-flag={flag}>
+      {flag === 'tilt' && review.tiltDeg !== undefined
+        ? `Crooked ${Math.abs(review.tiltDeg)}°`
+        : FLAG_LABELS[flag]}
+    </span>
+  ));
+  // Auto straighten and Flag, plus Mark processed outside the queue (the
+  // queue's own next button marks it there).
+  const reviewButtons = review && (
+    <>
+      <button
+        type="button"
+        className="focused-photo__curate"
+        onClick={review.onAutoStraighten}
+        data-testid="review-auto-straighten"
+        title="Open the editor with the photo straightened automatically; save to keep it (T)"
+      >
+        Auto straighten
+      </button>
+      <button
+        type="button"
+        className="focused-photo__curate"
+        onClick={review.onToggleFlag}
+        disabled={review.pending}
+        aria-pressed={review.flagged}
+        data-testid="review-flag"
+        title={review.flagged ? 'Take your flag off this photo' : 'Flag this photo for review'}
+      >
+        {review.flagged ? '⚑ Flagged' : '⚐ Flag'}
+      </button>
+      {!review.queue && (
+        <button
+          type="button"
+          className="focused-photo__curate"
+          onClick={review.onToggleProcessed}
+          disabled={review.pending}
+          aria-pressed={review.processed}
+          data-testid="review-processed"
+          data-processed={review.processed ? 'true' : 'false'}
+          title={
+            review.processed
+              ? 'Processed: it stays out of the review queue. Click to undo'
+              : 'Mark processed: you’ve seen it and it needs nothing more (D)'
+          }
+        >
+          {review.processed ? '✓ Processed' : 'Mark processed'}
+        </button>
+      )}
     </>
   );
 
@@ -907,7 +968,10 @@ export function FocusedPhotoLightbox(
               const swiped = swipe.consumeClick();
               const pinched = pinch.consumeClick();
               if (swiped || pinched) return;
-              if (event.target === event.currentTarget) lifted.close();
+              if (event.target !== event.currentTarget) return;
+              // A tap beside the photo dismisses the menu first.
+              if (menuOpen) setMenuOpen(false);
+              else lifted.close();
             }}
             {...gestureHandlers}
           >
@@ -994,22 +1058,21 @@ export function FocusedPhotoLightbox(
           ) : null,
         controls: () => (
           <>
-            {hasCuratorButtons && !inQueue && (
-              <div className="focused-photo__curator">{curatorButtons}</div>
-            )}
-            <button
-              type="button"
-              className="focused-photo__info"
-              onClick={() => setInfoOpen((open) => !open)}
-              aria-label="Photo details"
-              aria-expanded={infoOpen}
-              aria-controls="photo-info-panel"
-              data-testid="focused-photo-info"
-              title="Photo details (I)"
-            >
-              i
-            </button>
-            {infoOpen && <PhotoInfoPanel photoId={photo.id} viewAsGuest={viewAsGuest} />}
+            <PhotoMenu
+              open={menuOpen}
+              onToggle={() => setMenuOpen((open) => !open)}
+              photoId={photo.id}
+              viewAsGuest={viewAsGuest}
+              flags={!inQueue && review?.flags.length ? reviewFlagChips : null}
+              actions={
+                hasCuratorButtons || (review && !inQueue) ? (
+                  <>
+                    {!inQueue && curatorButtons}
+                    {review && !inQueue && reviewButtons}
+                  </>
+                ) : null
+              }
+            />
             <button
               autoFocus
               type="button"
@@ -1025,93 +1088,47 @@ export function FocusedPhotoLightbox(
                 From {sourceAlbum}
               </p>
             )}
-            {review && (
+            {review?.queue && (
               <div
                 className="focused-photo__review"
                 data-testid="focused-photo-review"
-                data-queue={inQueue ? 'true' : 'false'}
+                data-queue="true"
               >
                 <div className="focused-photo__review-row">
-                  {review.queue && (
-                    <span className="focused-photo__review-count" data-testid="review-position">
-                      {review.queue.position} / {review.queue.total}
-                    </span>
-                  )}
-                  {review.flags.map((flag) => (
-                    <span key={flag} className="focused-photo__review-flag" data-flag={flag}>
-                      {flag === 'tilt' && review.tiltDeg !== undefined
-                        ? `Crooked ${Math.abs(review.tiltDeg)}°`
-                        : FLAG_LABELS[flag]}
-                    </span>
-                  ))}
-                  {inQueue && sourceAlbum && (
+                  <span className="focused-photo__review-count" data-testid="review-position">
+                    {review.queue.position} / {review.queue.total}
+                  </span>
+                  {reviewFlagChips}
+                  {sourceAlbum && (
                     <span className="focused-photo__review-album" data-testid="focused-photo-album">
                       From {sourceAlbum}
                     </span>
                   )}
-                  {inQueue && review.processed && (
+                  {review.processed && (
                     <span className="focused-photo__review-done" data-testid="review-processed-mark">
                       ✓ Processed
                     </span>
                   )}
                 </div>
                 <div className="focused-photo__review-row">
-                  {inQueue && curatorButtons}
+                  {curatorButtons}
+                  {reviewButtons}
                   <button
                     type="button"
-                    className="focused-photo__curate"
-                    onClick={review.onAutoStraighten}
-                    data-testid="review-auto-straighten"
-                    title="Open the editor with the photo straightened automatically; save to keep it (T)"
-                  >
-                    Auto straighten
-                  </button>
-                  <button
-                    type="button"
-                    className="focused-photo__curate"
-                    onClick={review.onToggleFlag}
+                    className="focused-photo__curate focused-photo__review-next"
+                    onClick={review.onDone}
                     disabled={review.pending}
-                    aria-pressed={review.flagged}
-                    data-testid="review-flag"
-                    title={review.flagged ? 'Take your flag off this photo' : 'Flag this photo for review'}
+                    data-testid="review-done-next"
+                    title="Mark processed and go to the next photo (D)"
                   >
-                    {review.flagged ? '⚑ Flagged' : '⚐ Flag'}
+                    {review.queue.position < review.queue.total
+                      ? review.processed
+                        ? 'Next ›'
+                        : 'Processed · next ›'
+                      : review.processed
+                        ? 'Finish'
+                        : 'Processed · finish'}
                   </button>
-                  {review.queue ? (
-                    <button
-                      type="button"
-                      className="focused-photo__curate focused-photo__review-next"
-                      onClick={review.onDone}
-                      disabled={review.pending}
-                      data-testid="review-done-next"
-                      title="Mark processed and go to the next photo (D)"
-                    >
-                      {review.queue.position < review.queue.total
-                        ? review.processed
-                          ? 'Next ›'
-                          : 'Processed · next ›'
-                        : review.processed
-                          ? 'Finish'
-                          : 'Processed · finish'}
-                    </button>
-                  ) : (
-                    <button
-                      type="button"
-                      className="focused-photo__curate"
-                      onClick={review.onToggleProcessed}
-                      disabled={review.pending}
-                      aria-pressed={review.processed}
-                      data-testid="review-processed"
-                      data-processed={review.processed ? 'true' : 'false'}
-                      title={
-                        review.processed
-                          ? 'Processed: it stays out of the review queue. Click to undo'
-                          : 'Mark processed: you’ve seen it and it needs nothing more (D)'
-                      }
-                    >
-                      {review.processed ? '✓ Processed' : 'Mark processed'}
-                    </button>
-                  )}
                 </div>
               </div>
             )}
