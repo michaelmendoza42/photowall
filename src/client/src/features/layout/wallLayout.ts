@@ -17,7 +17,7 @@ import {
   type RadialWallGroup,
   type RadialWallLayout,
 } from './radialWall.js';
-import { DEFAULT_MAX_ROW_HEIGHT, DEFAULT_MOSAIC_COLUMN_FACTORS } from './worldWidth.js';
+import { DEFAULT_MAX_ROW_HEIGHT, DEFAULT_MOSAIC_COLUMN_FACTORS, WALL_TILE_SCALE } from './worldWidth.js';
 
 /**
  * The wall's layout for a spacing (see useRadialWallLayout). A null
@@ -52,18 +52,30 @@ export function buildWallLayout(input: {
           photos: album.photos,
         }))
       : groupPhotosByDirectory(photos);
-  const options = {
-    referenceWidth: input.referenceWidth,
-    maxRowHeight: DEFAULT_MAX_ROW_HEIGHT,
-    columnWidthFactors: DEFAULT_MOSAIC_COLUMN_FACTORS,
-  };
-  const gap = radialMeanColumnWidth(options) * WALL_GAP_RATIO[spacing];
   const featured = featuredPhotoIds ? withFeatured(groups, featuredPhotoIds) : groups;
-  // On a framed wall the featured frame itself fills the box: its cell is
-  // a gap larger, since every frame sits half a gap in from its cell.
-  const heroBox =
-    spacing === 'framed' ? { width: boxWidth + gap, height: boxHeight + gap } : { width: boxWidth, height: boxHeight };
-  const maxTileHeight = montageTileCap(featured, heroBox, gap);
+  const sized = (tileScale: number) => {
+    const options = {
+      referenceWidth: input.referenceWidth,
+      maxRowHeight: DEFAULT_MAX_ROW_HEIGHT,
+      columnWidthFactors: DEFAULT_MOSAIC_COLUMN_FACTORS,
+      tileScale,
+    };
+    const gap = radialMeanColumnWidth(options) * WALL_GAP_RATIO[spacing];
+    // On a framed wall the featured frame itself fills the box: its cell is
+    // a gap larger, since every frame sits half a gap in from its cell.
+    const heroBox =
+      spacing === 'framed' ? { width: boxWidth + gap, height: boxHeight + gap } : { width: boxWidth, height: boxHeight };
+    return { options, gap, heroBox, maxTileHeight: montageTileCap(featured, heroBox, gap) };
+  };
+  let { options, gap, heroBox, maxTileHeight } = sized(WALL_TILE_SCALE);
+  // The size cap is an area: a column tile, as wide as its column, can only
+  // meet it by being cut shorter. Narrower columns shrink the montage
+  // evenly instead, until most photos fit the cap in their own shape (the
+  // framed wall hangs each frame narrower on its own).
+  if (spacing !== 'framed' && maxTileHeight) {
+    const scale = columnScaleForCap(featured, maxTileHeight, radialMeanColumnWidth(options));
+    if (scale < 1) ({ options, gap, heroBox, maxTileHeight } = sized(WALL_TILE_SCALE * scale));
+  }
   const layout = spacing === 'framed'
     ? (input.framedPacker === 'gallery' ? buildGalleryWallLayout : buildSpiralWallLayout)({
         groups: featured,
@@ -108,11 +120,16 @@ export function buildWallLayout(input: {
 const FRAMED_WIDE_ASPECT = 1.9;
 
 /**
- * The largest any other photo may hang, as a share of the smallest
- * featured photo's area on the wall (frames included): a featured photo
- * is always at least three times the size of everything around it.
+ * How many times bigger, by area (frames included), a featured photo is
+ * than every other photo on the wall, against the smallest featured photo
+ * there. The one knob: the montage's size cap, how narrow framed walls
+ * hang the photos it would squash, and how far columns narrow for it all
+ * follow from it.
  */
-export const MONTAGE_MAX_AREA_SHARE = 1 / 3;
+export const FEATURED_AREA_MULTIPLE = 3;
+
+/** The largest any other photo may hang, as a share of the featured photo's area. */
+export const MONTAGE_MAX_AREA_SHARE = 1 / FEATURED_AREA_MULTIPLE;
 
 /** How far under the cap the column packer (no spacing, spacing) aims, leaving room for its stretching. */
 const COLUMN_CAP_MARGIN = 0.97;
@@ -137,6 +154,43 @@ export function montageTileCap(
   if (!Number.isFinite(smallest)) return null;
   const area = smallest * MONTAGE_MAX_AREA_SHARE;
   return (width) => area / Math.max(1, width - gap) + gap;
+}
+
+/**
+ * The share of a wall's photos, tallest first, that may still be cut a
+ * little shorter by the size cap once the columns have narrowed for it.
+ */
+const COLUMN_CAP_TALLEST_SHARE = 0.25;
+
+/**
+ * How much narrower than `columnWidth` the columns must be for all but the
+ * tallest of the photos to fit `cap` in their own shape: 1 when they
+ * already do.
+ */
+export function columnScaleForCap(
+  groups: readonly RadialWallGroup[],
+  cap: (width: number) => number,
+  columnWidth: number,
+): number {
+  const aspects = groups
+    .flatMap((group) => group.photos.filter((photo) => photo !== group.featured))
+    .map((photo) => photo.width / Math.max(1, photo.height))
+    .filter((aspect) => Number.isFinite(aspect) && aspect > 0)
+    .sort((a, b) => a - b);
+  if (aspects.length === 0 || !(columnWidth > 0)) return 1;
+  const aspect = aspects[Math.floor((aspects.length - 1) * COLUMN_CAP_TALLEST_SHARE)]!;
+  const fits = (width: number) => cap(width) >= width / aspect;
+  if (fits(columnWidth)) return 1;
+  // The cap allows more height the narrower a tile is, and the photo needs
+  // less: the widest width that fits, to within a pixel.
+  let low = 0;
+  let high = columnWidth;
+  while (high - low > 1) {
+    const middle = (low + high) / 2;
+    if (fits(middle)) low = middle;
+    else high = middle;
+  }
+  return Math.max(low, 1) / columnWidth;
 }
 
 /** A wall layout, with the gap its tiles were drawn in from their cells. */

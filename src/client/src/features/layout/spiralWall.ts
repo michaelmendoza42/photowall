@@ -364,6 +364,30 @@ function hangSpiral(
     }
     return usual;
   };
+  /**
+   * The widths a photo tries: its usual ones, and when the size cap would
+   * squash it at every one of those, the widest narrower one where its
+   * whole frame fits the cap, so it hangs smaller in its own shape.
+   */
+  const shrunkWidths = new Map<PhotoQueryRecord, Map<readonly number[], readonly number[]>>();
+  const widthsFor = (photo: PhotoQueryRecord, choices: readonly number[]): readonly number[] => {
+    let byChoices = shrunkWidths.get(photo);
+    if (!byChoices) shrunkWidths.set(photo, (byChoices = new Map()));
+    let widths = byChoices.get(choices);
+    if (widths === undefined) {
+      widths = choices;
+      if (choices.every((w) => capFor(w) < heightFor(photo, w) * 0.75)) {
+        for (let w = Math.min(...choices) - 1; w >= 1; w -= 1) {
+          if (capFor(w) >= heightFor(photo, w)) {
+            widths = [...choices, w];
+            break;
+          }
+        }
+      }
+      byChoices.set(choices, widths);
+    }
+    return widths;
+  };
   const hangsLarge = new Set(
     photos
       .filter((photo) => options.large.has(photo.id))
@@ -783,7 +807,7 @@ function hangSpiral(
         const photo = repeat ? repeats[offset]! : queue[at]!;
         if (offset > 0 && !repeat && queue[at - 1]!.starred) favoritesAhead += 1;
         const large = hangsLarge.has(photo.id) && (!photo.starred || fromMiddle <= middleZones[group]!);
-        const widths = WIDTH_CHOICES[(large ? 2 : 0) + (photo.starred ? 1 : 0)]!;
+        const widths = widthsFor(photo, WIDTH_CHOICES[(large ? 2 : 0) + (photo.starred ? 1 : 0)]!);
         for (const w of widths) {
           const natural = heightFor(photo, w);
           const h = Math.min(natural, capFor(w));
@@ -1420,7 +1444,7 @@ function hangSpiral(
     const required = around
       .filter((f) => !f.repeat)
       .map((f) => {
-        const choices = WIDTH_CHOICES[(hangsLarge.has(f.photo.id) ? 2 : 0) + (f.photo.starred ? 1 : 0)]!;
+        const choices = widthsFor(f.photo, WIDTH_CHOICES[(hangsLarge.has(f.photo.id) ? 2 : 0) + (f.photo.starred ? 1 : 0)]!);
         const sizes: Array<{ w: number; h: number }> = [];
         for (const w of choices) {
           const natural = w / framedCellAspect(f.photo, w * cell, gap);

@@ -206,6 +206,45 @@ describe('wall spacing', () => {
     }
   });
 
+  it('shrinks other photos in their own shape under a small portrait featured photo', () => {
+    // A mostly-portrait album with a portrait featured photo on a wide
+    // screen: the featured photo is small, so the cap is tight. Photos
+    // hang smaller instead of squashed into strips, or not at all.
+    const photos = Array.from({ length: 400 }, (_, index) => {
+      const p = photo(index);
+      const [width, height] = index % 3 === 2 ? [6000, 4000] : [4000, 6000];
+      return { ...p, width, height, aspectRatio: width / height, ...(index === 0 ? { featured: true } : {}) };
+    });
+    const ids = new Set([photos[0]!.id]);
+    for (const viewport of [{ width: 1280, height: 720 }, { width: 1000, height: 390 }, { width: 1512, height: 860 }]) {
+      const box = { width: viewport.width * 0.9, height: viewport.height * 0.9 };
+      for (const spacing of ['none', 'spaced', 'framed'] as const) {
+        const layout = buildWallLayout({
+          photos,
+          referenceWidth: computeWorldWidth(viewport.width),
+          featuredBox: box,
+          featuredPhotoIds: ids,
+          spacing,
+        });
+        const tiles = tilesOf(layout);
+        const hung = new Set(tiles.map((t) => t.photoId));
+        expect(hung.size, `${spacing} at ${viewport.width}×${viewport.height}`).toBe(photos.length);
+        if (spacing === 'framed') continue;
+        // Column tiles keep close to their photo's shape: the median is
+        // cropped no more than a mosaic usually is.
+        const crops = tiles
+          .filter((t) => !ids.has(t.photoId))
+          .map((t) => {
+            const source = photos.find((p) => p.id === t.photoId)!;
+            const ratio = t.width / t.height / (source.width / source.height);
+            return Math.max(ratio, 1 / ratio);
+          })
+          .sort((a, b) => a - b);
+        expect(crops[crops.length >> 1]!, `${spacing} at ${viewport.width}×${viewport.height}`).toBeLessThan(1.3);
+      }
+    }
+  });
+
   it('lays out nothing until the wall knows its size', () => {
     const unknown = buildWallLayout({ photos: PHOTOS, referenceWidth: 3600, featuredBox: null, spacing: 'framed' });
     expect(unknown.rows).toEqual([]);
