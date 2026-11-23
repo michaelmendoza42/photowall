@@ -139,13 +139,16 @@ export function WallHoverPop(props: {
 	// held where the pointer came onto it, that point is pulled out, rising
 	// off the nail, the rest of the frame swinging back by its weight and
 	// then forward into square, flat at the pop's size. Then it leans toward
-	// the cursor while hovered, a glare sliding across its glass. A canvas
-	// is picked up the same way.
+	// the cursor while hovered, a glare sliding across its glass. A spaced
+	// wall's unframed photo comes out the same way but flat: no swing, rise
+	// or lean, just the pull in to the pop's size.
 	useLayoutEffect(() => {
 		const el = popRef.current;
 		if (!el || !lifted || prefersReducedMotion()) return undefined;
 		if (settling) {
-			const from = lastLean.get(photo.id);
+			const from = canvas
+				? `${POP_POSITION} ${hoverPoses(preview).full}`
+				: lastLean.get(photo.id);
 			lastLean.delete(photo.id);
 			if (!from) return undefined;
 			const drop = el.animate(
@@ -160,8 +163,9 @@ export function WallHoverPop(props: {
 			);
 			return () => drop.cancel();
 		}
-		const { keyframes, durationMs } = hoverLiftKeyframes(preview);
+		const { keyframes, durationMs } = hoverLiftKeyframes(preview, canvas);
 		const lift = el.animate(keyframes, { duration: durationMs, id: "wall-hover-lift" });
+		if (canvas) return () => lift.cancel();
 		const { perspectivePx } = hoverPoses(preview);
 		let toward = { x: 0, y: 0 };
 		const now = { x: 0, y: 0 };
@@ -335,7 +339,10 @@ function hoverLiftStyle(preview: WallHoverPopState): Record<string, string> {
  * The hover lift as keyframes: from flat on the wall, held where the
  * pointer came on, out to flat at full size, as the physics plays it.
  */
-function hoverLiftKeyframes(preview: WallHoverPopState): { keyframes: Keyframe[]; durationMs: number } {
+function hoverLiftKeyframes(
+	preview: WallHoverPopState,
+	flat = false,
+): { keyframes: Keyframe[]; durationMs: number } {
 	const { width, height } = preview;
 	const grip = preview.grip ?? CORNER_GRIP;
 	const { perspectivePx, wallDepth } = hoverPoses(preview);
@@ -344,7 +351,9 @@ function hoverLiftKeyframes(preview: WallHoverPopState): { keyframes: Keyframe[]
 		durationMs: lift.durationMs,
 		keyframes: lift.frames.map(({ offset, depth, rise, swing }, i) => ({
 			offset,
-			transform: `${POP_POSITION} ${liftPose(perspectivePx, width, height, grip, wallDepth + depth, swing, rise)}`,
+			transform: `${POP_POSITION} ${flat
+				? liftPose(perspectivePx, width, height, grip, wallDepth + depth)
+				: liftPose(perspectivePx, width, height, grip, wallDepth + depth, swing, rise)}`,
 			...(i === 0 ? { boxShadow: "0 0 0 rgba(0, 0, 0, 0), 0 0 0 rgba(0, 0, 0, 0)" } : {}),
 		})),
 	};

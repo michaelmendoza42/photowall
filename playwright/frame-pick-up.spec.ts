@@ -8,7 +8,7 @@ import { expect, test, type CDPSession, type Locator, type Page } from '@playwri
 // buttons, arrow keys) bring the next frame straight in as the last flies
 // back to the wall; closing hangs it back. Reduced motion keeps
 // the flat pop and the plain photo view, framed. A spaced wall's unframed
-// photos are lifted and picked up the same way.
+// photos are lifted and picked up the same way, but flat (no tilt or lean).
 
 const FRAMED = JSON.stringify({ spacing: 'framed' });
 
@@ -274,7 +274,7 @@ test('clicking picks the frame up off the wall; next and arrows swap frames at o
   await expect(wall).not.toHaveAttribute('data-lifted-tile', /.*/);
 });
 
-test('on a spaced wall an unframed photo is lifted and picked up as a frame is', async ({
+test('on a spaced wall an unframed photo is lifted and picked up flat', async ({
   page,
 }) => {
   await page.addInitScript((value) => {
@@ -293,6 +293,19 @@ test('on a spaced wall an unframed photo is lifted and picked up as a frame is',
   expect(await pop.evaluate((el) => el.getAnimations().some((a) => a.id === 'wall-hover-lift'))).toBe(true);
   await pop.evaluate((el) => el.getAnimations().find((a) => a.id === 'wall-hover-lift')?.finish());
   expect((await pop.boundingBox())!.width).toBeGreaterThan(tileBox.width * 1.05);
+  // Flat: it never tilts or swings on the way out, and doesn't lean after.
+  expect(
+    await pop.evaluate(() =>
+      document
+        .querySelector('[data-testid="wall-hover-preview"]')!
+        .getAnimations()
+        .flatMap((a) => (a.effect as KeyframeEffect).getKeyframes())
+        .every((k) => / 0deg\)/.test(String(k.transform))),
+    ),
+  ).toBe(true);
+  await page.mouse.move(tileBox.x + 2, tileBox.y + 2);
+  await page.waitForTimeout(400);
+  expect(await pop.getAttribute('data-lean-x')).toBeNull();
 
   await page.mouse.down();
   await page.mouse.up();

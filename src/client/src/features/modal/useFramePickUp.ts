@@ -58,6 +58,8 @@ const easeInOut = (t: number) => (t < 0.5 ? 2 * t * t : 1 - (-2 * t + 2) ** 2 / 
 export function useFramePickUp(input: {
   pickUp: FramePickUp | undefined;
   photoId: string;
+  /** An unframed photo off a spaced wall: the same pull in, flat (no swing, rise or lean). */
+  flat?: boolean;
   frameElement: HTMLElement | null;
   slideElement: HTMLElement | null;
   renderSize: { width: number; height: number };
@@ -155,6 +157,7 @@ export function useFramePickUp(input: {
     el.animate(
       flight.frames.map(({ offset, depth, rise, swing }) => {
         const left = 1 - along(depth);
+        const flat = latest.current.flat === true;
         return {
           offset,
           transform: flightPose(
@@ -163,9 +166,9 @@ export function useFramePickUp(input: {
             spot.grip,
             { x: from.x * left, y: from.y * left },
             startDepth + depth,
-            swing,
-            rise,
-            { x: (spot.lean?.x ?? 0) * left, y: (spot.lean?.y ?? 0) * left },
+            flat ? 0 : swing,
+            flat ? 0 : rise,
+            flat ? { x: 0, y: 0 } : { x: (spot.lean?.x ?? 0) * left, y: (spot.lean?.y ?? 0) * left },
           ),
         };
       }),

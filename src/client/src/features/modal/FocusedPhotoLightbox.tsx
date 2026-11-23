@@ -867,6 +867,7 @@ export function FocusedPhotoLightbox(
   const lifted = useFramePickUp({
     pickUp,
     photoId: photo.id,
+    flat: !frame && canvasWrap,
     frameElement,
     slideElement,
     renderSize,
