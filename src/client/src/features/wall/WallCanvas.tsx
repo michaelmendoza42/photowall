@@ -21,6 +21,7 @@ import {
 import type { GroupedWallFoundation } from "../layout/groupedWall.js";
 import { useWallFocusNavigator } from "./useWallFocusNavigator.js";
 import { useCenterCameraOnLayout, useTileFrames, useRadialWallLayout } from "./useRadialWallLayout.js";
+import { useOverviewPrefetch } from "./useOverviewPrefetch.js";
 import { useCameraGlide } from "../../lib/useCameraGlide.js";
 import type { WallFocusNavigator } from "./focusNavigation.js";
 import {
@@ -165,6 +166,8 @@ export interface WallCanvasProps {
 	spacing?: WallSpacing;
 	/** Which frames photos without a picked frame hang in. */
 	randomFrames?: RandomFramePool;
+	/** Featured photos hang framed on walls without frames too. */
+	featuredFrames?: boolean;
 }
 
 interface ActiveDrag {
@@ -240,6 +243,7 @@ export function WallCanvas(props: WallCanvasProps): JSX.Element {
 		featuredPhotoIds,
 		spacing = "none",
 		randomFrames = "standard",
+		featuredFrames = true,
 	} = props;
 
 	const containerRef = useRef<HTMLDivElement | null>(null);
@@ -282,10 +286,12 @@ export function WallCanvas(props: WallCanvasProps): JSX.Element {
 	const [zoom, setZoom] = useState(DEFAULT_WALL_ZOOM);
 	const [signpostsVisible, setSignpostsVisible] = useState(false);
 
+	// The live zoom. applyZoom, the only writer, updates it with the state,
+	// so handlers see each step at once. Never copy the state back into it:
+	// a render that lands after a newer step would restore an older zoom,
+	// and the next step would apply its pivot a second time (the wall
+	// jumped mid-zoom when wheel events came faster than renders).
 	const zoomRef = useRef(zoom);
-	useEffect(() => {
-		zoomRef.current = zoom;
-	}, [zoom]);
 
 	const hoverPreviewRef = useRef<HoverPreviewState | null>(null);
 	hoverPreviewRef.current = hoverPreview;
@@ -455,8 +461,16 @@ export function WallCanvas(props: WallCanvasProps): JSX.Element {
 		featuredPhotoIds,
 		viewport: viewportSize,
 		spacing,
+		featuredFrames,
 	});
-	const tileFrames = useTileFrames(packed, photos, photosById, randomFrames);
+	const tileFrames = useTileFrames(packed, photos, photosById, randomFrames, featuredFrames);
+	useOverviewPrefetch({
+		rows: packed.rows,
+		featuredPhotoIds: packed.featuredPhotoIds,
+		photosById,
+		center: { x: packed.worldWidth / 2, y: packed.contentHeight / 2 },
+		mediaSourceResolver,
+	});
 	/** Hung tiles cast a shadow about half a gap wide. */
 	const shadowBlur = packed.gap > 0 ? packed.gap * 0.45 : undefined;
 	// The world is sized to the photos; the viewport only sets tile size.
@@ -1020,7 +1034,7 @@ export function WallCanvas(props: WallCanvasProps): JSX.Element {
 					height: tileRect.height,
 				},
 				viewport: { width: window.innerWidth, height: window.innerHeight },
-				minScale: tileFrames.has(photoId) ? FRAMED_HOVER_MIN_SCALE : undefined,
+				minScale: tileFrames.has(photoId) || spacing === "spaced" ? FRAMED_HOVER_MIN_SCALE : undefined,
 			});
 
 			if (previewRect.width <= 0 || previewRect.height <= 0) return;
@@ -1050,7 +1064,7 @@ export function WallCanvas(props: WallCanvasProps): JSX.Element {
 			});
 			scheduleHoverPan(photo.id);
 		},
-		[scheduleHoverPan, isPanningForHover, isModalOpen, photosById, tileFrames, viewportWidth, viewportHeight],
+		[scheduleHoverPan, isPanningForHover, isModalOpen, photosById, tileFrames, spacing, viewportWidth, viewportHeight],
 	);
 
 	// During a hover slide the wall moves under a still cursor. Boundary
@@ -1187,9 +1201,12 @@ export function WallCanvas(props: WallCanvasProps): JSX.Element {
 	}, [walkSourceRef]);
 
 	// A framed photo's hover pop lifts off its spot, which shows bare
-	// behind it, as does a photo picked up into the photo view.
+	// behind it, as does a photo picked up into the photo view. So does a
+	// spaced wall's canvas.
 	const hoveredFramedTileKey =
-		hoverPreview && tileFrames.has(hoverPreview.photo.id) ? hoverPreview.tileKey : null;
+		hoverPreview && (tileFrames.has(hoverPreview.photo.id) || spacing === "spaced")
+			? hoverPreview.tileKey
+			: null;
 	const bareTileKeys = useMemo(
 		() => (hoveredFramedTileKey ? [...liftedTileKeys, hoveredFramedTileKey] : liftedTileKeys),
 		[liftedTileKeys, hoveredFramedTileKey],
@@ -1329,6 +1346,7 @@ export function WallCanvas(props: WallCanvasProps): JSX.Element {
 				preview={hoverPreview}
 				mediaSourceResolver={mediaSourceResolver}
 				tileFrames={tileFrames}
+				canvasWrap={spacing === "spaced"}
 			/>
 		</div>
 	);

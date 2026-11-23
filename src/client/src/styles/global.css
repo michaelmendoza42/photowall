@@ -411,6 +411,11 @@ body {
 	overflow: visible;
 }
 
+/* A canvas is lifted as a frame is, but its face is the photo, cropped as on the wall. */
+.wall-hover-preview--canvas {
+	background-size: cover;
+}
+
 .frame-side {
 	position: absolute;
 	pointer-events: none;

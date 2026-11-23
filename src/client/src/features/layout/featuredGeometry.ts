@@ -32,14 +32,35 @@ export function featuredTileAspect(photoAspect: number): number {
     : 1 / ((1 / photoAspect) * (1 - band) + band);
 }
 
-/** The largest hero tile for `photo` that fits inside `box`. */
+/**
+ * The largest hero tile for `photo` that fits inside `box`: framed, or
+ * (`framed` false) the bare photo filling the box itself.
+ */
 export function featuredTileSize(
   photo: { width: number; height: number },
   box: { width: number; height: number },
+  framed = true,
 ): { width: number; height: number } {
-  const aspect = featuredTileAspect(aspectOf(photo));
+  const aspect = framed ? featuredTileAspect(aspectOf(photo)) : aspectOf(photo);
   const width = Math.min(box.width, box.height * aspect);
   return { width, height: width / aspect };
+}
+
+/**
+ * A hero tile's cell in a packer whose tiles are drawn `gap` smaller than
+ * their cells. A framed tile fills the box and its frame takes up the
+ * difference; a bare photo's cell is a gap larger than the photo, so the
+ * tile drawn in it keeps the photo's shape and is never cropped.
+ */
+export function featuredCellSize(
+  photo: { width: number; height: number },
+  box: { width: number; height: number },
+  framed: boolean,
+  gap: number,
+): { width: number; height: number } {
+  if (framed || gap <= 0) return featuredTileSize(photo, box, framed);
+  const bare = featuredTileSize(photo, { width: box.width - gap, height: box.height - gap }, false);
+  return { width: bare.width + gap, height: bare.height + gap };
 }
 
 /** Where the photo sits inside a hero tile: inside the frame, uncropped, centered. */

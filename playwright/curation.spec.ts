@@ -443,6 +443,8 @@ interface PhotoRow {
   filename: string;
   relativePath: string;
   directoryPath: string;
+  width: number;
+  height: number;
   starred?: boolean;
   private?: boolean;
   featured?: boolean;
@@ -753,17 +755,57 @@ test('the curator features one photo per album in a frame, confirming before rep
       }, secondId),
     )
     .toBeGreaterThan(0.95);
-  const hero = page.locator(`[data-testid="wall-photo-tile"][data-photo-id="${secondId}"]`).first();
-  const box = (await hero.boundingBox())!;
+  // The wall loops, so copies of the tile sit a wall's width away: use
+  // the one on screen.
   const viewport = page.viewportSize()!;
+  const heroTiles = page.locator(`[data-testid="wall-photo-tile"][data-photo-id="${secondId}"]`);
+  const heroOnScreen = async () => {
+    const shown = await heroTiles.evaluateAll((nodes, size) =>
+      nodes.map((node) => {
+        const r = node.getBoundingClientRect();
+        return (
+          Math.max(0, Math.min(r.right, size.width) - Math.max(r.left, 0)) *
+          Math.max(0, Math.min(r.bottom, size.height) - Math.max(r.top, 0))
+        );
+      }), viewport);
+    return heroTiles.nth(shown.indexOf(Math.max(...shown)));
+  };
+  const box = (await (await heroOnScreen()).boundingBox())!;
   await page.mouse.move(
     Math.min(Math.max(box.x + box.width / 2, 40), viewport.width - 40),
     Math.min(Math.max(box.y + box.height / 2, 40), viewport.height - 40),
   );
   await expect(page.getByTestId('wall-hover-preview')).toHaveAttribute('data-frame', 'walnut');
 
+  // The curator can hang it bare on walls without frames: the tile is then
+  // the photo itself, in its own shape, and pops without a frame.
+  await page.mouse.move(2, 2);
+  await openCuratorMenu(page);
+  await expect(page.getByTestId('controls-featured-frames')).toBeChecked();
+  await page.getByTestId('controls-featured-frames').uncheck();
+  await closeCuratorMenu(page);
+  expect((await (await page.request.get('/api/curation/session')).json()).display.featuredFrames).toBe(false);
+  const second = await photoById(page.request, secondId);
+  await expect
+    .poll(async () => {
+      const rect = await (await heroOnScreen()).boundingBox();
+      return rect ? Math.abs(rect.width / rect.height - second.width / second.height) : 1;
+    })
+    .toBeLessThan(0.02);
+  const bareBox = (await (await heroOnScreen()).boundingBox())!;
+  await page.mouse.move(
+    Math.min(Math.max(bareBox.x + bareBox.width / 2, 40), viewport.width - 40),
+    Math.min(Math.max(bareBox.y + bareBox.height / 2, 40), viewport.height - 40),
+  );
+  await expect(page.getByTestId('wall-hover-preview')).toBeVisible();
+  await expect(page.getByTestId('wall-hover-preview')).not.toHaveAttribute('data-frame', /.+/);
+  await page.mouse.move(2, 2);
+  await openCuratorMenu(page);
+  await page.getByTestId('controls-featured-frames').check();
+  await closeCuratorMenu(page);
+
   // Unfeaturing is in the same picker.
-  await hero.click({ force: true });
+  await (await heroOnScreen()).click({ force: true });
   await expect(modal).toHaveAttribute('data-photo-id', secondId);
   await openPhotoMenu(page);
   await button.click();
@@ -783,10 +825,10 @@ test('the curator hangs the wall with spacing and frames; guests start there and
   await expect(shell).toHaveAttribute('data-screen', 'ready', { timeout: 60_000 });
   await expect(wall).toHaveAttribute('data-spacing', 'none');
 
-  // The curator's defaults (in the curator menu): a framed wall, frames in the photo view.
+  // The curator's defaults (in the curator menu): a framed wall, photos picked up off it.
   await openCuratorMenu(page);
   await page.getByTestId('controls-default-spacing-framed').click();
-  await page.getByTestId('controls-default-lightbox-frames').check();
+  await expect(page.getByTestId('controls-default-simple-photo-view')).not.toBeChecked();
   await closeCuratorMenu(page);
   await openControls(page);
   await expect(page.getByTestId('controls-spacing-framed')).toHaveAttribute('aria-checked', 'true');
@@ -837,6 +879,20 @@ test('the curator hangs the wall with spacing and frames; guests start there and
   expect(popBox.width / expected).toBeLessThan(1.15);
   await page.getByTestId('focused-photo-close').click();
 
+  // The simple photo view opens the bare photo, fading in, with no pick-up.
+  await openControls(page);
+  await page.getByTestId('controls-simple-photo-view').check();
+  await closeControls(page);
+  await (await pickCenteredTile(page)).click();
+  const simpleModal = page.getByTestId('focused-photo-modal');
+  await expect(simpleModal).toBeVisible();
+  await expect(simpleModal).not.toHaveAttribute('data-lift-phase', /.*/);
+  await expect(frame).not.toHaveAttribute('data-frame', /.+/);
+  await page.getByTestId('focused-photo-close').click();
+  await openControls(page);
+  await page.getByTestId('controls-wall-reset').click();
+  await closeControls(page);
+
   // A guest starts from the curator's defaults and can change the spacing,
   // fading to black and back.
   const other = await browser.newContext({ baseURL: BASE_URL, storageState: introSeenState(BASE_URL) });
@@ -867,9 +923,11 @@ test('the curator hangs the wall with spacing and frames; guests start there and
   const steps = () => guest.evaluate(() => (window as unknown as { veilSteps: string[] }).veilSteps);
   await expect.poll(async () => (await steps()).at(-1)).toBe('0@spaced');
   expect((await steps())[0]).toBe('1@framed');
-  await guest.getByTestId('controls-lightbox-frames').uncheck();
+  // Simple photo view is offered only on walls that pick photos up.
+  await expect(guest.getByTestId('controls-simple-photo-view')).toBeVisible();
   await guest.getByTestId('controls-spacing-none').click();
   await expect(guestWall).toHaveAttribute('data-spacing', 'none');
+  await expect(guest.getByTestId('controls-simple-photo-view')).toHaveCount(0);
   // Remembered on this browser; Use defaults goes back to the curator's.
   await guest.reload();
   await expect(guest.getByTestId('wall-canvas')).toHaveAttribute('data-spacing', 'none', { timeout: 60_000 });
@@ -879,12 +937,13 @@ test('the curator hangs the wall with spacing and frames; guests start there and
   await other.close();
 
   // Put the defaults back for the tests after this one.
-  await page.request.put('/api/curation/display', { data: { spacing: 'none', lightboxFrames: false } });
+  await page.request.put('/api/curation/display', { data: { spacing: 'none', simplePhotoView: false } });
 });
 
 test('fancy frames are their own group, and random frames can come from them', async ({ page }) => {
   await page.request.post('/api/curation/session', { data: { pin: PIN } });
-  await page.request.put('/api/curation/display', { data: { lightboxFrames: true } });
+  // The photo view shows frames on a framed wall.
+  await page.request.put('/api/curation/display', { data: { spacing: 'framed' } });
   await pickBiggestAlbum(page);
   await page.goto('/');
   await expect(page.getByTestId('wall-shell')).toHaveAttribute('data-screen', 'ready', {
@@ -943,7 +1002,7 @@ test('fancy frames are their own group, and random frames can come from them', a
   await page.request.post(`/api/curation/photos/${encodeURIComponent(photoId)}/frame`, {
     data: before,
   });
-  await page.request.put('/api/curation/display', { data: { lightboxFrames: false, randomFrames: 'standard' } });
+  await page.request.put('/api/curation/display', { data: { spacing: 'none', randomFrames: 'standard' } });
 });
 
 test('the curator can replay the walk-in intro from the curator menu, again and again', async ({ page }) => {

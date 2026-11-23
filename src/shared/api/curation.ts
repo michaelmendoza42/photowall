@@ -183,16 +183,25 @@ export type WallSpacing = (typeof WALL_SPACINGS)[number];
 /** The curator's defaults for how the wall and photo view look. */
 export interface WallDisplaySettings {
   spacing: WallSpacing;
-  /** The photo view shows each photo in its frame. */
-  lightboxFrames: boolean;
+  /**
+   * The photo view opens plainly: the bare photo fading in, with no
+   * pick-up off the wall, on every spacing.
+   */
+  simplePhotoView: boolean;
   /** Which frames photos without a picked frame hang in. Curator only. */
   randomFrames: RandomFramePool;
+  /**
+   * Featured photos hang in a frame on walls without frames (no spacing,
+   * spacing); a framed wall always frames them. Curator only.
+   */
+  featuredFrames: boolean;
 }
 
 export const DEFAULT_WALL_DISPLAY: WallDisplaySettings = {
   spacing: 'none',
-  lightboxFrames: false,
+  simplePhotoView: false,
   randomFrames: 'standard',
+  featuredFrames: true,
 };
 
 export const CURATION_DISPLAY_PATH = '/api/curation/display';
@@ -210,8 +219,9 @@ export type PhotoFrameRequest = z.input<typeof PhotoFrameRequestSchema>;
 export const DisplayDefaultsRequestSchema = z
   .object({
     spacing: z.enum(WALL_SPACINGS),
-    lightboxFrames: z.boolean(),
+    simplePhotoView: z.boolean(),
     randomFrames: z.enum(RANDOM_FRAME_POOLS),
+    featuredFrames: z.boolean(),
   })
   .partial();
 export type DisplayDefaultsRequest = z.input<typeof DisplayDefaultsRequestSchema>;

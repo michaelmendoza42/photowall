@@ -69,9 +69,12 @@ export function CuratorPanel(props: CuratorPanelProps): JSX.Element {
   const { open, onToggleOpen, session, review } = props;
   const [vipPin, setVipPin] = useState('');
   // The default's checkbox answers at once; the saved value catches up.
-  const savedDefaultFrames = session.display.lightboxFrames;
-  const [defaultFrames, setDefaultFrames] = useState(savedDefaultFrames);
-  useEffect(() => setDefaultFrames(savedDefaultFrames), [savedDefaultFrames]);
+  const savedDefaultSimple = session.display.simplePhotoView;
+  const [defaultSimple, setDefaultSimple] = useState(savedDefaultSimple);
+  useEffect(() => setDefaultSimple(savedDefaultSimple), [savedDefaultSimple]);
+  const savedFeaturedFrames = session.display.featuredFrames;
+  const [featuredFrames, setFeaturedFrames] = useState(savedFeaturedFrames);
+  useEffect(() => setFeaturedFrames(savedFeaturedFrames), [savedFeaturedFrames]);
 
   function handleSetVipPin(): void {
     const trimmed = vipPin.trim();
@@ -223,14 +226,26 @@ export function CuratorPanel(props: CuratorPanelProps): JSX.Element {
             <label className="controls__toggle">
               <input
                 type="checkbox"
-                data-testid="controls-default-lightbox-frames"
-                checked={defaultFrames}
+                data-testid="controls-default-simple-photo-view"
+                checked={defaultSimple}
                 onChange={(e) => {
-                  setDefaultFrames(e.target.checked);
-                  props.onSetDisplayDefaults({ lightboxFrames: e.target.checked });
+                  setDefaultSimple(e.target.checked);
+                  props.onSetDisplayDefaults({ simplePhotoView: e.target.checked });
                 }}
               />
-              <span>Frames in photo view by default</span>
+              <span>Simple photo view by default (no pick-up off the wall)</span>
+            </label>
+            <label className="controls__toggle">
+              <input
+                type="checkbox"
+                data-testid="controls-featured-frames"
+                checked={featuredFrames}
+                onChange={(e) => {
+                  setFeaturedFrames(e.target.checked);
+                  props.onSetDisplayDefaults({ featuredFrames: e.target.checked });
+                }}
+              />
+              <span>Frame featured photos on walls without frames</span>
             </label>
             <p className="controls__hint">Random frames come from:</p>
             <div className="controls__segmented" role="radiogroup" aria-label="Random frames">

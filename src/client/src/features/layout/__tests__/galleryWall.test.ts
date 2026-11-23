@@ -171,6 +171,55 @@ describe('framed gallery wall', () => {
     }
   });
 
+  it('hangs the loop\'s joins like the rest of the wall: frames across them, the gap kept', () => {
+    // Michael, 2026-11-23: "on the edge it's pure seam. the genned wall
+    // should be tesselated ish", of the join where the wall loops.
+    for (const [count, seed] of [[300, 7919], [400, 104729], [250, 15485863]] as const) {
+      const photos = Array.from({ length: count }, (_, index) => photo(index, seed));
+      const wall = framedWall(photos);
+      const tiles = tilesOf(wall);
+      const W = wall.worldWidth;
+      const H = wall.contentHeight;
+      // Every photo still hangs, once.
+      expect(new Set(tiles.filter((t) => !t.duplicate).map((t) => t.photoId)).size).toBe(count);
+      // Across the joins, as everywhere, no two frames come closer than the gap.
+      const around = [[W, 0], [0, H], [W, H], [W, -H]].flatMap(([dx, dy]) =>
+        tiles.map((t) => ({ ...t, x: t.x + dx!, y: t.y + dy! })),
+      );
+      let closest = Number.POSITIVE_INFINITY;
+      for (const a of tiles) {
+        for (const b of [...tiles, ...around]) {
+          if (a === b) continue;
+          const dx = Math.max(b.x - (a.x + a.width), a.x - (b.x + b.width));
+          const dy = Math.max(b.y - (a.y + a.height), a.y - (b.y + b.height));
+          if (dy < 0) closest = Math.min(closest, dx);
+          else if (dx < 0) closest = Math.min(closest, dy);
+        }
+      }
+      expect(closest).toBeGreaterThanOrEqual(wall.gap - 0.5);
+      // Frames hang across each join: it never runs straight for long.
+      const straightest = (axis: 'x' | 'y') => {
+        const at = axis === 'y' ? H : W;
+        const length = axis === 'y' ? W : H;
+        const spans = tiles
+          .filter((t) => (axis === 'y' ? t.y < at && t.y + t.height > at : t.x < at && t.x + t.width > at))
+          .map((t): [number, number] => (axis === 'y' ? [t.x, t.x + t.width] : [t.y, t.y + t.height]))
+          .sort((p, q) => p[0] - q[0]);
+        if (spans.length === 0) return length;
+        let longest = 0;
+        let reached = spans[0]![1];
+        for (const [from, to] of spans.slice(1)) {
+          longest = Math.max(longest, from - reached);
+          reached = Math.max(reached, to);
+        }
+        // Round the loop, from the last frame across to the first.
+        return Math.max(longest, length - reached + spans[0]![0]);
+      };
+      expect(straightest('y') / COLUMN, `${count}: top/bottom join`).toBeLessThan(3.5);
+      expect(straightest('x') / COLUMN, `${count}: left/right join`).toBeLessThan(3.5);
+    }
+  });
+
   it('keeps every frame close to its photo\'s shape: its mat takes up a little, never a lot', () => {
     // A mix with panoramas and squares, the shapes that used to end up in
     // frames of mostly mat to close a gap.

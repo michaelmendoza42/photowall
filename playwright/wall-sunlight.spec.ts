@@ -4,6 +4,11 @@ import { expect, test, type Locator, type Page } from "@playwright/test";
 // sunny window. The window's rays are on the wall: they move with it as it
 // pans, and scrolling up or down runs along a ray (it slides sideways along
 // its slant) instead of carrying it off the screen.
+//
+// The sunlight is switched off for now (SUNLIGHT_ON in WallSunlight.tsx;
+// Michael, 2026-11-23: "don't need the sunlight back for now"), so these
+// tests are skipped until it comes back. Turn them on with it.
+test.skip(true, "sunlight switched off for now (2026-11-23); see WallSunlight.tsx");
 
 async function openSpacedWall(page: Page): Promise<Locator> {
 	await page.goto("/");

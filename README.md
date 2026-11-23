@@ -4,6 +4,8 @@ Last edited: 2026-10-22
 
 Minimal Docker-run web app for browsing a configured photo library on the home LAN as a large, gapless photo wall.
 
+Created by Michael Mendoza ([@michaelmendoza42](https://github.com/michaelmendoza42)). MIT licensed; see [LICENSE](LICENSE).
+
 ## Quick start
 
 Local dev (Vite + Fastify with hot reload):
