@@ -1018,7 +1018,7 @@ export function WallCanvas(props: WallCanvasProps): JSX.Element {
 					height: tileRect.height,
 				},
 				viewport: { width: window.innerWidth, height: window.innerHeight },
-				minScale: tileFrames.has(photoId) ? FRAMED_HOVER_MIN_SCALE : undefined,
+				minScale: tileFrames.has(photoId) || spacing === "spaced" ? FRAMED_HOVER_MIN_SCALE : undefined,
 			});
 
 			if (previewRect.width <= 0 || previewRect.height <= 0) return;
@@ -1048,7 +1048,7 @@ export function WallCanvas(props: WallCanvasProps): JSX.Element {
 			});
 			scheduleHoverPan(photo.id);
 		},
-		[scheduleHoverPan, isPanningForHover, isModalOpen, photosById, tileFrames, viewportWidth, viewportHeight],
+		[scheduleHoverPan, isPanningForHover, isModalOpen, photosById, tileFrames, spacing, viewportWidth, viewportHeight],
 	);
 
 	// During a hover slide the wall moves under a still cursor. Boundary
@@ -1137,9 +1137,12 @@ export function WallCanvas(props: WallCanvasProps): JSX.Element {
 	);
 
 	// A framed photo's hover pop lifts off its spot, which shows bare
-	// behind it, as does a photo picked up into the photo view.
+	// behind it, as does a photo picked up into the photo view. So does a
+	// spaced wall's canvas.
 	const hoveredFramedTileKey =
-		hoverPreview && tileFrames.has(hoverPreview.photo.id) ? hoverPreview.tileKey : null;
+		hoverPreview && (tileFrames.has(hoverPreview.photo.id) || spacing === "spaced")
+			? hoverPreview.tileKey
+			: null;
 	const bareTileKeys = useMemo(
 		() => (hoveredFramedTileKey ? [...liftedTileKeys, hoveredFramedTileKey] : liftedTileKeys),
 		[liftedTileKeys, hoveredFramedTileKey],
@@ -1282,6 +1285,7 @@ export function WallCanvas(props: WallCanvasProps): JSX.Element {
 				preview={hoverPreview}
 				mediaSourceResolver={mediaSourceResolver}
 				tileFrames={tileFrames}
+				canvasWrap={spacing === "spaced"}
 			/>
 		</div>
 	);

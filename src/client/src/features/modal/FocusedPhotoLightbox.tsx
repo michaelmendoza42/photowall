@@ -107,6 +107,8 @@ export interface FocusedPhotoLightboxProps {
   onImageError?: () => void;
   /** On a framed wall with motion: pick the framed photo up off the wall. */
   pickUp?: FramePickUp;
+  /** Picked up off a spaced wall: an unframed photo is the canvas it hangs as. */
+  canvas?: boolean;
   /** Curator-only: the photo's review flags, processed state and the queue. */
   review?: {
     flags: ReviewFlag[];
@@ -541,6 +543,7 @@ export function FocusedPhotoLightbox(
     onEdit,
     onImageError,
     pickUp,
+    canvas: canvasWrap = false,
     review,
   } = props;
 
@@ -843,14 +846,20 @@ export function FocusedPhotoLightbox(
       : galleryFrameGeometry(rect, photo, share, frame.mat);
     return { size, geometry };
   }, [frame, photo, viewportSize, wallAspect]);
+  // A canvas picked up off a spaced wall keeps the shape it hangs in there,
+  // its photo cropped to it as on the wall, so it is the same canvas all
+  // the way in and back.
+  const canvas = !frame && canvasWrap && pickUp !== undefined && wallAspect !== null;
   const renderSize = useMemo(
     () =>
       framed?.size ??
       computeFocusedPhotoRenderSize({
         viewport: viewportSize,
-        photo: { width: photo.width, height: photo.height },
+        photo: canvas && wallAspect
+          ? { width: wallAspect * 1000, height: 1000 }
+          : { width: photo.width, height: photo.height },
       }),
-    [framed, photo.height, photo.width, viewportSize],
+    [framed, canvas, wallAspect, photo.height, photo.width, viewportSize],
   );
 
   const [slideElement, setSlideElement] = useState<HTMLDivElement | null>(null);
@@ -982,7 +991,8 @@ export function FocusedPhotoLightbox(
               data-zoom={pinch.zoom.scale.toFixed(3)}
               data-frame={frame?.style}
               data-mat={frame?.mat}
-              data-lifted={pickUp && framed ? 'true' : undefined}
+              data-lifted={pickUp && (framed || canvas) ? 'true' : undefined}
+              data-canvas={canvas ? 'true' : undefined}
               style={{
                 width: renderSize.width,
                 height: renderSize.height,
@@ -1026,7 +1036,9 @@ export function FocusedPhotoLightbox(
                         // sharper image loads, so the frame never shows empty.
                         background: `url("${thumbSrc}") center / contain no-repeat`,
                       }
-                    : undefined
+                    : canvas
+                      ? { objectFit: 'cover', background: `url("${thumbSrc}") center / cover no-repeat` }
+                      : undefined
                 }
               />
             </div>

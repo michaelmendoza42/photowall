@@ -179,11 +179,20 @@ export function WallShell({ pinEntryRoute, shareId }: WallShellProps): JSX.Eleme
     openEditor: editorSession.open,
   });
 
-  // Framed walls pick photos up off the wall, except in the simple photo
-  // view, under reduced motion or while reviewing a queue.
+  // Framed walls pick photos up off the wall, as spaced walls pick up their
+  // canvases, except in the simple photo view, under reduced motion or
+  // while reviewing a queue.
   const simplePhotoView = display.simplePhotoView;
   const pickUpEnabled =
-    shownSpacing === 'framed' && !simplePhotoView && !reviewQueue && !prefersReducedMotion();
+    shownSpacing !== 'none' && !simplePhotoView && !reviewQueue && !prefersReducedMotion();
+  // A spaced wall's photo picked up is the canvas it hangs as, or the hero
+  // frame a featured photo hangs in.
+  const pickedUpCanvas = pickUpEnabled && shownSpacing === 'spaced';
+  const pickedUpHero =
+    pickedUpCanvas &&
+    focusedPhoto.photo !== null &&
+    featuredPhotoIds.has(focusedPhoto.photo.id) &&
+    display.featuredFrames !== false;
 
   const sharedWallProps = {
     photos,
@@ -327,7 +336,11 @@ export function WallShell({ pinEntryRoute, shareId }: WallShellProps): JSX.Eleme
           // The photo view frames photos only as a framed wall hangs them;
           // the simple photo view shows the bare photo.
           frame={
-            shownSpacing === 'framed' && !simplePhotoView
+            pickedUpCanvas
+              ? pickedUpHero
+                ? { ...resolvePhotoFrame(focusedPhoto.photo, display.randomFrames), kind: 'hero' }
+                : undefined
+              : shownSpacing === 'framed' && !simplePhotoView
               ? {
                   ...resolvePhotoFrame(focusedPhoto.photo, display.randomFrames),
                   // Drawn as the wall draws it: a featured photo's hero frame.
@@ -336,6 +349,7 @@ export function WallShell({ pinEntryRoute, shareId }: WallShellProps): JSX.Eleme
               : undefined
           }
           pickUp={pickUpEnabled ? photoView.pickUp : undefined}
+          canvas={pickedUpCanvas && !pickedUpHero}
           curatorPrivate={curation.curatorPrivate}
           review={review.photoReview}
           sourceAlbum={

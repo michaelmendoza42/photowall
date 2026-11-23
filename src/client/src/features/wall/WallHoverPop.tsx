@@ -52,8 +52,10 @@ export function WallHoverPopLayer(props: {
 	mediaSourceResolver?: WallMediaSourceResolver;
 	/** Framed tiles' frames, which they keep, scaled up, when popped. */
 	tileFrames?: ReadonlyMap<string, TileFrame>;
+	/** A spaced wall: its unframed photos are canvases, lifted as frames are. */
+	canvasWrap?: boolean;
 }): JSX.Element {
-	const { preview, mediaSourceResolver, tileFrames } = props;
+	const { preview, mediaSourceResolver, tileFrames, canvasWrap = false } = props;
 	const [settling, setSettling] = useState<WallHoverPopState[]>([]);
 	const lastRef = useRef<WallHoverPopState | null>(null);
 	// Moving straight onto a neighbour clears the hover (leave) and sets it
@@ -100,6 +102,7 @@ export function WallHoverPopLayer(props: {
 					preview={p}
 					settling
 					frame={tileFrames?.get(p.photo.id)}
+					canvas={canvasWrap}
 					mediaSourceResolver={mediaSourceResolver}
 				/>
 			))}
@@ -108,6 +111,7 @@ export function WallHoverPopLayer(props: {
 					key={preview.photo.id}
 					preview={preview}
 					frame={tileFrames?.get(preview.photo.id)}
+					canvas={canvasWrap}
 					mediaSourceResolver={mediaSourceResolver}
 				/>
 			)}
@@ -120,9 +124,13 @@ export function WallHoverPop(props: {
 	settling?: boolean;
 	/** A framed tile's frame: the pop shows the photo uncropped in it. */
 	frame?: TileFrame;
+	/** An unframed photo hung as a gallery-wrapped canvas: lifted like a frame. */
+	canvas?: boolean;
 	mediaSourceResolver?: WallMediaSourceResolver;
 }): JSX.Element {
 	const { preview, settling = false, frame, mediaSourceResolver } = props;
+	const canvas = !frame && props.canvas === true;
+	const lifted = frame !== undefined || canvas;
 	const { photo } = preview;
 	const popRef = useRef<HTMLDivElement | null>(null);
 	const latest = useRef(preview);
@@ -131,10 +139,11 @@ export function WallHoverPop(props: {
 	// held where the pointer came onto it, that point is pulled out, rising
 	// off the nail, the rest of the frame swinging back by its weight and
 	// then forward into square, flat at the pop's size. Then it leans toward
-	// the cursor while hovered, a glare sliding across its glass.
+	// the cursor while hovered, a glare sliding across its glass. A canvas
+	// is picked up the same way.
 	useLayoutEffect(() => {
 		const el = popRef.current;
-		if (!el || !frame || prefersReducedMotion()) return undefined;
+		if (!el || !lifted || prefersReducedMotion()) return undefined;
 		if (settling) {
 			const from = lastLean.get(photo.id);
 			lastLean.delete(photo.id);
@@ -215,7 +224,8 @@ export function WallHoverPop(props: {
 	const className = [
 		"wall-hover-preview",
 		settling ? "wall-hover-preview--settling" : "",
-		frame ? "wall-hover-preview--framed" : "",
+		lifted ? "wall-hover-preview--framed" : "",
+		canvas ? "wall-hover-preview--canvas" : "",
 	]
 		.filter(Boolean)
 		.join(" ");
@@ -238,15 +248,16 @@ export function WallHoverPop(props: {
 			data-photo-id={photo.id}
 			data-frame={frame?.style}
 			data-mat={frame?.mat}
-			data-grip-x={frame ? (preview.grip ?? CORNER_GRIP).x : undefined}
-			data-grip-y={frame ? (preview.grip ?? CORNER_GRIP).y : undefined}
+			data-canvas={canvas ? "true" : undefined}
+			data-grip-x={lifted ? (preview.grip ?? CORNER_GRIP).x : undefined}
+			data-grip-y={lifted ? (preview.grip ?? CORNER_GRIP).y : undefined}
 			style={
 				{
 					width: preview.width,
 					height: preview.height,
 					"--hover-preview-left": `${preview.left}px`,
 					"--hover-preview-top": `${preview.top}px`,
-					...(frame ? hoverLiftStyle(preview) : {}),
+					...(lifted ? hoverLiftStyle(preview) : {}),
 					backgroundImage:
 						frame && geometry
 							? `url("${galleryFrameDataUrl(frame, preview.width, preview.height, geometry)}")`

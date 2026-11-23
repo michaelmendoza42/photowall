@@ -704,7 +704,7 @@ export function SingleStreamWallView(
 					height: tileRect.height,
 				},
 				viewport: { width: window.innerWidth, height: window.innerHeight },
-				minScale: tileFrames.has(photoId) ? FRAMED_HOVER_MIN_SCALE : undefined,
+				minScale: tileFrames.has(photoId) || spacing === "spaced" ? FRAMED_HOVER_MIN_SCALE : undefined,
 			});
 
 			if (previewRect.width <= 0 || previewRect.height <= 0) return;
@@ -734,7 +734,7 @@ export function SingleStreamWallView(
 			});
 			scheduleHoverPan(photo.id);
 		},
-		[scheduleHoverPan, isPanningForHover, isModalOpen, photosById, tileFrames, viewportSize.height, viewportSize.width],
+		[scheduleHoverPan, isPanningForHover, isModalOpen, photosById, tileFrames, spacing, viewportSize.height, viewportSize.width],
 	);
 
 	// During a hover slide the wall moves under a still cursor. Boundary
@@ -780,9 +780,12 @@ export function SingleStreamWallView(
 	);
 
 	// A framed photo's hover pop lifts off its spot, which shows bare
-	// behind it, as does a photo picked up into the photo view.
+	// behind it, as does a photo picked up into the photo view. So does a
+	// spaced wall's canvas.
 	const hoveredFramedTileKey =
-		hoverPreview && tileFrames.has(hoverPreview.photo.id) ? hoverPreview.tileKey : null;
+		hoverPreview && (tileFrames.has(hoverPreview.photo.id) || spacing === "spaced")
+			? hoverPreview.tileKey
+			: null;
 	const bareTileKeys = hoveredFramedTileKey
 		? [...liftedTileKeys, hoveredFramedTileKey]
 		: liftedTileKeys;
@@ -885,6 +888,7 @@ export function SingleStreamWallView(
 				preview={hoverPreview}
 				mediaSourceResolver={mediaSourceResolver}
 				tileFrames={tileFrames}
+				canvasWrap={spacing === "spaced"}
 			/>
 		</div>
 	);

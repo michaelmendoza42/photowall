@@ -7,7 +7,8 @@ import { expect, test, type CDPSession, type Locator, type Page } from '@playwri
 // the wall (its spot left bare) into the photo view; next/previous (swipes,
 // buttons, arrow keys) bring the next frame straight in as the last flies
 // back to the wall; closing hangs it back. Reduced motion keeps
-// the flat pop and the plain photo view, framed.
+// the flat pop and the plain photo view, framed. A spaced wall's unframed
+// photos are lifted and picked up the same way.
 
 const FRAMED = JSON.stringify({ spacing: 'framed' });
 
@@ -271,6 +272,38 @@ test('clicking picks the frame up off the wall; next and arrows swap frames at o
   await expect(modal).toHaveCount(0);
   expect((await steps()).slice(-2)).toEqual([`closing:${thirdId}`, 'closed']);
   await expect(wall).not.toHaveAttribute('data-lifted-tile', /.*/);
+});
+
+test('on a spaced wall an unframed photo is lifted and picked up as a frame is', async ({
+  page,
+}) => {
+  await page.addInitScript((value) => {
+    window.localStorage.setItem('photo-wall.wall-display.v1', value);
+  }, JSON.stringify({ spacing: 'spaced' }));
+  await page.goto('/');
+  await expect(page.getByTestId('wall-shell')).toHaveAttribute('data-screen', 'ready', {
+    timeout: 60_000,
+  });
+  await expect(page.getByTestId('wall-canvas')).toHaveAttribute('data-spacing', 'spaced');
+  const tile = await pickVisibleTile(page);
+  const tileBox = (await tile.boundingBox())!;
+  await tile.hover();
+  const pop = page.getByTestId('wall-hover-preview');
+  await expect(pop).toHaveAttribute('data-canvas', 'true');
+  expect(await pop.evaluate((el) => el.getAnimations().some((a) => a.id === 'wall-hover-lift'))).toBe(true);
+  await pop.evaluate((el) => el.getAnimations().find((a) => a.id === 'wall-hover-lift')?.finish());
+  expect((await pop.boundingBox())!.width).toBeGreaterThan(tileBox.width * 1.05);
+
+  await page.mouse.down();
+  await page.mouse.up();
+  const modal = page.getByTestId('focused-photo-modal');
+  const frame = page.getByTestId('focused-photo-frame');
+  await expect(modal).toHaveAttribute('data-lift-phase', /.+/);
+  await expect(frame).toHaveAttribute('data-canvas', 'true');
+  await expect(frame).toHaveAttribute('data-lifted', 'true');
+  // The same photo all the way in: the shape it hangs in on the wall.
+  const size = await frame.evaluate((el: HTMLElement) => ({ width: el.offsetWidth, height: el.offsetHeight }));
+  expect(size.width / size.height).toBeCloseTo(tileBox.width / tileBox.height, 1);
 });
 
 test('reduced motion keeps the flat pop and the plain photo view, framed', async ({ page }) => {
