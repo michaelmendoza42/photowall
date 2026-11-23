@@ -4,7 +4,7 @@
 ##
 ## The runtime image expects:
 ##   /photos  (read-only)  — source library
-##   /data    (writable)   — snapshots, derivative cache, playlists
+##   /data    (writable)   — snapshots, derivative cache
 
 # syntax=docker/dockerfile:1.7
 

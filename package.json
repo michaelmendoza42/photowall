@@ -3,7 +3,7 @@
   "version": "0.0.0",
   "private": true,
   "description": "Docker-run web app for browsing a configured photo library as a gapless 2D wall on the home LAN.",
-  "license": "UNLICENSED",
+  "license": "MIT",
   "type": "module",
   "engines": {
     "node": ">=22.13"
