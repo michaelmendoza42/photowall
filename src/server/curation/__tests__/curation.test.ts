@@ -37,6 +37,7 @@ import {
   PHOTOS_QUERY_PATH,
   type PhotosQuerySuccessResponse,
 } from '../../../shared/api/photos.js';
+import { photoInfoPath, type PhotoInfoResponse } from '../../../shared/api/photoInfo.js';
 import { DerivativeService } from '../../media/derivative-service.js';
 import { registerCurationRoutes } from '../../routes/curation.js';
 import { registerLibraryRoutes } from '../../routes/library.js';
@@ -514,6 +515,71 @@ describe('curation routes', () => {
     expect((off.json() as CurationSessionResponse).vipPinSet).toBe(false);
     expect(await ids(again, `folder=${WEDDING}`)).not.toContain(target.id);
     expect((await enter('8642')).statusCode).toBe(401);
+  });
+
+  it("gives each visitor a photo's details, with the location for the curator only", async () => {
+    // A photo carrying camera details, a location and identifying tags.
+    const file = path.join(libraryRoot, WEDDING, 'img_001.jpg');
+    const geotagged = await sharp(file)
+      .withExif({
+        IFD0: { Make: 'Apple', Model: 'iPhone 13 Pro', Artist: 'Owner Name' },
+        IFD2: { DateTimeOriginal: '2024:06:01 14:30:00', FNumber: '18/10', BodySerialNumber: 'SN-42' },
+        IFD3: { GPSLatitudeRef: 'N', GPSLatitude: '40/1 46/1 59/1', GPSLongitudeRef: 'W', GPSLongitude: '73/1 57/1 32/1' },
+      })
+      .toBuffer();
+    await fs.writeFile(file, geotagged);
+    await start({ pin: PIN, libraryWrites: false });
+    const cookie = await login();
+    await curatorPut(cookie, CURATION_ALBUM_DISPLAY_PATH, { folder: WEDDING, onDisplay: true });
+    await curatorPut(cookie, CURATION_VIP_PIN_PATH, { pin: '1357' });
+    const vip = String(
+      (await app.inject({ method: 'POST', url: CURATION_SESSION_PATH, payload: { pin: '1357' } }))
+        .headers['set-cookie'],
+    ).split(';')[0]!;
+    const target = (await photos(cookie, `folder=${WEDDING}`)).photos.find(
+      (p) => p.filename === 'img_001.jpg',
+    )!;
+    const info = (headers: Record<string, string> = {}) =>
+      app.inject({ method: 'GET', url: photoInfoPath(target.id), headers });
+
+    const guest = await info();
+    expect(guest.statusCode).toBe(200);
+    const shown = guest.json() as PhotoInfoResponse;
+    expect(shown).toMatchObject({
+      album: '2024 - wedding-anna',
+      takenAt: '2024-06-01T14:30:00',
+      camera: 'Apple iPhone 13 Pro',
+      aperture: 1.8,
+      width: target.width,
+      height: target.height,
+    });
+    // Guests, VIPs and a curator previewing as a guest never get the
+    // location; nobody gets the folder path or identifying tags.
+    expect(shown).not.toHaveProperty('location');
+    expect((await info({ cookie: vip })).json()).not.toHaveProperty('location');
+    expect(
+      (await info({ cookie, [VIEW_AS_HEADER]: VIEW_AS_GUEST })).json(),
+    ).not.toHaveProperty('location');
+    const curator = (await info({ cookie })).json() as PhotoInfoResponse;
+    expect(curator.location?.latitude).toBeCloseTo(40.7831, 3);
+    expect(curator.location?.longitude).toBeCloseTo(-73.9589, 3);
+    for (const body of [guest.body, (await info({ cookie })).body]) {
+      expect(body).not.toContain(WEDDING);
+      expect(body).not.toMatch(/Owner Name|SN-42/);
+    }
+
+    // A private photo has no details for guests; a photo in storage none either.
+    await app.inject({
+      method: 'POST',
+      url: curationPhotoPrivatePath(target.id),
+      payload: { private: true },
+      headers: { cookie },
+    });
+    expect((await info()).statusCode).toBe(404);
+    expect((await info({ cookie: vip })).statusCode).toBe(200);
+    const stored = (await photos(cookie, 'folder=2023')).photos[0]!;
+    const storedInfo = await app.inject({ method: 'GET', url: photoInfoPath(stored.id) });
+    expect(storedInfo.statusCode).toBe(404);
   });
 
   it('lets the curator preview the wall as a guest without losing curator powers', async () => {

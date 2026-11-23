@@ -10,6 +10,8 @@ export const queryKeys = {
   curationAlbums: ['curation', 'albums'] as const,
   reviewStatus: ['curation', 'review'] as const,
   photoCamera: (photoId: string) => ['curation', 'camera', photoId] as const,
+  photoInfo: (photoId: string, viewAsGuest: boolean) =>
+    ['photos', 'info', photoId, viewAsGuest ? 'guest' : 'own'] as const,
   photoPages: (filters: PhotosQueryFilters, limit: number) =>
     [
       'photos',

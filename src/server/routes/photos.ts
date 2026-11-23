@@ -17,6 +17,9 @@ import {
 import { decodeCursor, encodeCursor } from '../query/cursor.js';
 import { matchesFilters, slicePhotoPage } from '../query/photos.js';
 import { viewRoleOf } from './curation-role.js';
+import { albumLabel, type PhotoInfoResponse } from '../../shared/api/photoInfo.js';
+import { NO_CAMERA_DETAILS, readCameraDetails } from '../media/camera-info.js';
+import { resolveSafeSourcePath } from '../media/source-resolver.js';
 
 export async function registerPhotoRoutes(
   app: FastifyInstance,
@@ -116,6 +119,28 @@ export async function registerPhotoRoutes(
       };
     },
   );
+
+  // The photo view's details panel. Only photos this visitor can see have
+  // details, and only the curator gets the location.
+  app.get(`${PHOTOS_QUERY_PATH}/:photoId/info`, async (request, reply) => {
+    const { photoId } = request.params as { photoId: string };
+    const role = viewRoleOf(deps.curation.auth, request);
+    const photo = deps.curation.catalogFor(role)?.byId.get(photoId);
+    const snapshot = deps.library.getActiveSnapshot();
+    if (!photo || !snapshot) return reply.code(404).send({ error: 'photo_not_found' });
+    const source = await resolveSafeSourcePath(snapshot, photoId);
+    const { location, ...camera } = source.ok
+      ? await readCameraDetails(source.absolutePath).catch(() => NO_CAMERA_DETAILS)
+      : NO_CAMERA_DETAILS;
+    return {
+      album: albumLabel(photo.directoryPath),
+      width: photo.width,
+      height: photo.height,
+      fileSize: photo.fileSize,
+      ...camera,
+      ...(role === 'curator' ? { location } : {}),
+    } satisfies PhotoInfoResponse;
+  });
 }
 
 function snapshotChanged(

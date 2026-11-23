@@ -339,6 +339,7 @@ export function WallShell({ pinEntryRoute, shareId }: WallShellProps): JSX.Eleme
           }
           onEdit={curation.onEdit}
           onImageError={photoView.onImageError}
+          viewAsGuest={guestView}
         />
       )}
 

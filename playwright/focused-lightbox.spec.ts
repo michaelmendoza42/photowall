@@ -132,6 +132,44 @@ test.describe('focused-photo lightbox flow', () => {
     await expect(shell).toHaveAttribute('data-modal-open', 'false');
     await expect.poll(() => distanceFromViewportCenter(page, lastId)).toBeLessThan(3);
   });
+
+  test('the (i) shows the photo details: a loose album name, never a folder path or location', async ({
+    page,
+  }) => {
+    const wall = page.getByTestId('wall-canvas');
+    await zoomWall(page, wall);
+    const tile = await pickCenteredTile(page);
+    const photoId = await requiredAttr(tile, 'data-photo-id');
+    await tile.click();
+    await expect(page.getByTestId('focused-photo-modal')).toBeVisible();
+
+    const button = page.getByTestId('focused-photo-info');
+    await expect(button).toHaveAttribute('aria-expanded', 'false');
+    await button.click();
+    const panel = page.getByTestId('photo-info-panel');
+    await expect(panel).toBeVisible();
+    await expect(button).toHaveAttribute('aria-expanded', 'true');
+
+    const listed = (await (await page.request.get('/api/photos?limit=5000')).json()) as {
+      photos: { id: string; directoryPath: string }[];
+    };
+    const folder = listed.photos.find((p) => p.id === photoId)!.directoryPath;
+    await expect(page.getByTestId('photo-info-album')).toHaveText(
+      `Album${folder.split('/').join(' - ')}`,
+    );
+    await expect(page.getByTestId('photo-info-size')).toContainText(' × ');
+    await expect(panel).not.toContainText(folder);
+    await expect(page.getByTestId('photo-info-location')).toHaveCount(0);
+
+    // I toggles it too; it stays open while stepping to the next photo.
+    await page.keyboard.press('i');
+    await expect(panel).toHaveCount(0);
+    await page.keyboard.press('I');
+    await expect(panel).toBeVisible();
+    await page.keyboard.press('ArrowRight');
+    await expect(page.getByTestId('focused-photo-modal')).not.toHaveAttribute('data-photo-id', photoId);
+    await expect(page.getByTestId('photo-info-panel')).toBeVisible();
+  });
 });
 
 test('clicking outside the focused photo closes it, clicking the photo does not', async ({

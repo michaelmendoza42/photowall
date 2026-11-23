@@ -45,6 +45,7 @@ import {
 import { useFramePickUp, type FramePickUp } from './useFramePickUp.js';
 import { FrameSides } from '../../lib/FrameSides.js';
 import type { ReviewFlag } from '../../../../shared/api/review.js';
+import { PhotoInfoPanel } from './PhotoInfoPanel.js';
 
 export interface FocusedPhotoLightboxProps {
   photo: PhotoQueryRecord;
@@ -98,6 +99,8 @@ export interface FocusedPhotoLightboxProps {
   };
   /** The album a Favorites photo came from, shown small at the bottom. */
   sourceAlbum?: string;
+  /** A curator previewing as a guest: the (i) panel shows a guest's details. */
+  viewAsGuest?: boolean;
   /** Curator-only: open the light editor for this photo. */
   onEdit?: () => void;
   /** The photo's image would not load (it may no longer be visible to this viewer). */
@@ -534,6 +537,7 @@ export function FocusedPhotoLightbox(
     curatorFrame,
     frame,
     sourceAlbum,
+    viewAsGuest,
     onEdit,
     onImageError,
     pickUp,
@@ -541,6 +545,8 @@ export function FocusedPhotoLightbox(
   } = props;
 
   const [pickerMode, setPickerMode] = useState<'feature' | 'frame' | null>(null);
+  // The (i) details panel stays open while stepping through photos.
+  const [infoOpen, setInfoOpen] = useState(false);
   const framePickerOpen = pickerMode !== null;
   const setFramePickerOpen = (open: boolean) => {
     if (!open) setPickerMode(null);
@@ -593,6 +599,9 @@ export function FocusedPhotoLightbox(
       } else if ((event.key === 't' || event.key === 'T') && review) {
         event.preventDefault();
         review.onAutoStraighten();
+      } else if (event.key === 'i' || event.key === 'I') {
+        event.preventDefault();
+        setInfoOpen((open) => !open);
       } else if (event.key === 'Escape' && pickUp) {
         // Hung back on the wall rather than the lightbox's own fade.
         event.preventDefault();
@@ -988,6 +997,19 @@ export function FocusedPhotoLightbox(
             {hasCuratorButtons && !inQueue && (
               <div className="focused-photo__curator">{curatorButtons}</div>
             )}
+            <button
+              type="button"
+              className="focused-photo__info"
+              onClick={() => setInfoOpen((open) => !open)}
+              aria-label="Photo details"
+              aria-expanded={infoOpen}
+              aria-controls="photo-info-panel"
+              data-testid="focused-photo-info"
+              title="Photo details (I)"
+            >
+              i
+            </button>
+            {infoOpen && <PhotoInfoPanel photoId={photo.id} viewAsGuest={viewAsGuest} />}
             <button
               autoFocus
               type="button"
