@@ -27,7 +27,8 @@ import { usePhotoCurationActions } from './shell/usePhotoCurationActions.js';
 import { useShareLink } from './shell/useShareLink.js';
 import { useSpacingVeil } from './shell/useSpacingVeil.js';
 import { useWallSpotPersistence } from './shell/useWallSpotPersistence.js';
-import { useWalkthroughs } from './shell/useWalkthroughs.js';
+import { setWalkFlag, useWalkthroughs, walkFlagOn, walkthroughsEnabled } from './shell/useWalkthroughs.js';
+import { useAlbumFade } from './shell/useAlbumFade.js';
 import { WallWalkthrough } from './intro/WallWalkthrough.js';
 import { resolvePhotoFrame } from '../layout/featuredFrames.js';
 import { CurationToast, type CurationToastState } from './CurationToast.js';
@@ -77,6 +78,8 @@ export function WallShell({ pinEntryRoute, shareId }: WallShellProps): JSX.Eleme
   const treeFacets = guestView ? curatorFacetsQuery.data : facetsQuery.data;
   const [filters, setFilters] = useWallFilters(treeFacets?.folders);
   const curatorControls = useCuratorControls({ isCurator, setControlsError, setToast });
+  // Walking between albums is behind a feature flag (see useWalkthroughs).
+  const [walksOn] = useState(walkthroughsEnabled);
 
   const { photosQuery, pages, photos, firstPage, selectionKey, onLoadMore } = useWallPhotos({
     filters,
@@ -131,13 +134,6 @@ export function WallShell({ pinEntryRoute, shareId }: WallShellProps): JSX.Eleme
     wallReady: screen.kind === 'ready',
   });
   const { onFiltersChange: walkToFilters } = walkthroughs;
-  const handleFiltersChange = useCallback(
-    (next: ActiveFilters) => {
-      setControlsError(null);
-      walkToFilters(next);
-    },
-    [walkToFilters],
-  );
 
   const handleLibraryRootChanged = useCallback(() => {
     setMenuOpen(false);
@@ -163,6 +159,16 @@ export function WallShell({ pinEntryRoute, shareId }: WallShellProps): JSX.Eleme
     setToast,
   });
   const { shownSpacing, veilRef } = useSpacingVeil(display.spacing, wallReady);
+  const fadeToFilters = useAlbumFade({ veilRef, setFilters, wallReady, selectionKey });
+  // Walking between albums is behind a flag; picking albums fades by default.
+  const handleFiltersChange = useCallback(
+    (next: ActiveFilters) => {
+      setControlsError(null);
+      if (walksOn) walkToFilters(next);
+      else fadeToFilters(next);
+    },
+    [walksOn, walkToFilters, fadeToFilters],
+  );
   useWallSpotPersistence({
     shareId,
     wallReady,
@@ -328,6 +334,11 @@ export function WallShell({ pinEntryRoute, shareId }: WallShellProps): JSX.Eleme
           onReplayIntro={() => {
             setCuratorMenuOpen(false);
             walkthroughs.replayIntro();
+          }}
+          walkBetweenAlbums={walkFlagOn()}
+          onWalkBetweenAlbumsChange={(on) => {
+            setWalkFlag(on);
+            window.location.reload();
           }}
           previewAsGuest={guestView}
           onPreviewAsGuestChange={curator.onGuestPreviewChange}

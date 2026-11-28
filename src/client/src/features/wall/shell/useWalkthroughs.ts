@@ -8,7 +8,11 @@ import {
 import type { IntroWallSource } from '../intro/introSprites.js';
 import { prewarmWalks, type WalkRequest } from '../intro/WallWalkthrough.js';
 
-/** This browser's setting that turns the 3D walkthroughs off (browser tests use it). */
+/**
+ * This browser's feature flag for walking between albums in 3D: off unless
+ * set to 'on' (the curator menu's Debug section flips it), while it's being
+ * worked on; picking an album fades instead (Michael, 2026-11-24).
+ */
 export const WALKTHROUGHS_STORAGE_KEY = 'photo-wall.walkthroughs.v1';
 
 /** The visitor asked for less motion. */
@@ -16,13 +20,28 @@ function prefersReducedMotion(): boolean {
   return window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false;
 }
 
-/** Whether switching albums walks to them in 3D: not with reduced motion, or where turned off. */
-function walkthroughsEnabled(): boolean {
+/** Whether switching albums walks to them in 3D: only where the flag is on, never with reduced motion. */
+export function walkthroughsEnabled(): boolean {
   if (prefersReducedMotion()) return false;
+  return walkFlagOn();
+}
+
+/** The walk-between-albums flag as this browser has it. */
+export function walkFlagOn(): boolean {
   try {
-    return window.localStorage.getItem(WALKTHROUGHS_STORAGE_KEY) !== 'off';
+    return window.localStorage.getItem(WALKTHROUGHS_STORAGE_KEY) === 'on';
   } catch {
-    return true;
+    return false;
+  }
+}
+
+/** Turn walking between albums on or off in this browser; it takes effect on the next page load. */
+export function setWalkFlag(on: boolean): void {
+  try {
+    if (on) window.localStorage.setItem(WALKTHROUGHS_STORAGE_KEY, 'on');
+    else window.localStorage.removeItem(WALKTHROUGHS_STORAGE_KEY);
+  } catch {
+    // Not remembered: stays as it was.
   }
 }
 

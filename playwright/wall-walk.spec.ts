@@ -7,14 +7,16 @@ import { INTRO_SEEN_KEY, WALKTHROUGHS_KEY } from "./introSeen.js";
 // load, past a marble column, and walks up to the new albums, which load on the
 // way; then the new 2D wall takes over. Picking again before the new albums are
 // placed walks to that pick instead; after, the picker waits until the walk
-// arrives. Reduced motion switches straight away.
+// arrives. Reduced motion switches straight away. The walk is behind a feature
+// flag (off by default, 2026-11-24): these turn it on; by default picking another
+// album fades to black and back instead.
 
 test.beforeEach(async ({ page }) => {
-	// A returning visitor (no intro), with the walkthroughs on.
+	// A returning visitor (no intro), with the walk between albums turned on.
 	await page.addInitScript(
 		({ seen, walks }) => {
 			localStorage.setItem(seen, "1");
-			localStorage.removeItem(walks);
+			localStorage.setItem(walks, "on");
 		},
 		{ seen: INTRO_SEEN_KEY, walks: WALKTHROUGHS_KEY },
 	);
@@ -114,4 +116,27 @@ test("with reduced motion, picking another album switches straight away", async 
 	await pickAlbum(page, "2024/wedding-anna");
 	await expect(page.getByTestId("wall-intro")).toHaveCount(0);
 	await expect.poll(() => shownDirectories(page), { timeout: 60_000 }).toEqual(["2024/wedding-anna"]);
+});
+
+test.describe("with the walk flag off (the default)", () => {
+	test.beforeEach(async ({ page }) => {
+		await page.addInitScript((walks) => localStorage.removeItem(walks), WALKTHROUGHS_KEY);
+	});
+
+	test("picking another album fades to black and back, with no walk", async ({ page }) => {
+		test.setTimeout(120_000);
+		await openReadyWall(page);
+		const veil = page.getByTestId("wall-veil");
+		await page.getByTestId("controls-trigger").click();
+		await page.getByTestId("controls-folder-expand-2024").click();
+		await page.getByTestId("controls-folder-2024/wedding-anna").click();
+		// Dark while the albums switch, never a walk.
+		await expect.poll(async () => Number(await veil.evaluate((el) => getComputedStyle(el).opacity)), { timeout: 5_000 }).toBeGreaterThan(0.9);
+		await expect(page.getByTestId("wall-intro")).toHaveCount(0);
+		await page.getByTestId("controls-trigger").click();
+		// Back up on the new albums.
+		await expect.poll(() => shownDirectories(page), { timeout: 60_000 }).toEqual(["2024/wedding-anna"]);
+		await expect.poll(async () => Number(await veil.evaluate((el) => getComputedStyle(el).opacity)), { timeout: 15_000 }).toBeLessThan(0.05);
+		await expect(page.getByTestId("wall-intro")).toHaveCount(0);
+	});
 });
