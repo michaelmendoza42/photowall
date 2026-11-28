@@ -40,13 +40,19 @@ import {
 } from './introPath.js';
 import { SKY_FRAGMENT, SKY_VERTEX } from './introSky.js';
 import type { IntroTuning } from './introTuning.js';
+import type { IntroSprite } from './introSprites.js';
+import type { PhotoLoadReply, PhotoLoadRequest } from './photoLoader.worker.js';
 
 // Colors and textures are taken as they are, like Pixi takes them.
 THREE.ColorManagement.enabled = false;
 
 /** The 2D wall's shadow tint (see PixiWallSurface). */
 const SHADOW_TINT = 0x1c2030;
-const MAX_CONCURRENT_LOADS = 8;
+const MAX_CONCURRENT_LOADS = 48;
+/** At most this long (ms) between putting the photos waiting to load back in order of where the visitor looks. */
+const RESORT_MS = 250;
+/** Photos put on the wall per frame once the walk is going: uploading many at once stalls a frame. */
+const UPLOADS_PER_FRAME = 16;
 /** Direction toward the sun: high, from the upper left and in front, like the 2D wall's window light. */
 const SUN_DIRECTION = new THREE.Vector3(-0.45, 0.8, 0.4).normalize();
 /** The vault: flat glass planes (half a decagon) and diamond panes across each. */
@@ -69,7 +75,7 @@ export type WalkScript = { kind: 'intro' } | { kind: 'switch'; direction: Switch
 /** A gallery's view as the 2D wall draws it. */
 export interface WalkWall {
   /** Its sprites around its view, in its world units relative to the view. */
-  sprites: readonly PixiSceneSprite[];
+  sprites: readonly IntroSprite[];
   zoom: number;
 }
 
@@ -136,15 +142,41 @@ interface LoadJob {
   mesh: THREE.Mesh;
   src: string;
   then: string | null;
+  /** Ahead of the rest whatever the visitor is looking at (the new gallery's view, which the walk waits for). */
+  urgent: boolean;
 }
 
-/** The thumbnail of a 2D wall image (the same photo at the smallest size), or the image itself if it is one. */
-function thumbnailOf(src: string): string {
-  const url = new URL(src, window.location.href);
-  const variant = url.searchParams.get('variant');
-  if (!variant || variant === 'thumb') return src;
-  url.searchParams.set('variant', 'thumb');
-  return url.origin === window.location.origin ? url.pathname + url.search : url.toString();
+
+let photoLoader: { worker: Worker; waiting: Map<number, (bitmap: ImageBitmap | null) => void>; next: number } | null | undefined;
+/**
+ * A photo's image, fetched and decoded on a worker (shared by every walk
+ * on the page); in the page itself where there are no workers.
+ */
+async function decodedPhoto(src: string, signal: AbortSignal): Promise<ImageBitmap | null> {
+  if (photoLoader === undefined) {
+    photoLoader = null;
+    if (typeof Worker !== 'undefined') {
+      const worker = new Worker(new URL('./photoLoader.worker.ts', import.meta.url), { type: 'module' });
+      const loader = { worker, waiting: new Map<number, (bitmap: ImageBitmap | null) => void>(), next: 0 };
+      worker.addEventListener('message', (event: MessageEvent<PhotoLoadReply>) => {
+        loader.waiting.get(event.data.id)?.(event.data.bitmap);
+        loader.waiting.delete(event.data.id);
+      });
+      photoLoader = loader;
+    }
+  }
+  if (!photoLoader) {
+    const response = await fetch(src, { signal });
+    if (!response.ok) return null;
+    return createImageBitmap(await response.blob(), { imageOrientation: 'flipY' });
+  }
+  const loader = photoLoader;
+  const id = (loader.next += 1);
+  const request: PhotoLoadRequest = { id, src: new URL(src, window.location.href).href };
+  return new Promise((resolve) => {
+    loader.waiting.set(id, resolve);
+    loader.worker.postMessage(request);
+  });
 }
 
 /** Kept across walks on the page: the renderer, with its compiled shaders. */
@@ -163,13 +195,23 @@ interface WallParts {
   surface: THREE.MeshLambertMaterial;
   mask: THREE.MeshBasicMaterial;
   raised: Array<{ object: THREE.Object3D; depth: number; scale: boolean }>;
+  /** The lift `raised` was last set for, and how many of them were then hung. */
+  raisedDepth: number | null;
+  raisedDone: number;
   photos: THREE.Mesh[];
+  /** Each hung sprite's things, with where it hangs along the wall (meters, from the wall's middle) and its half width. */
+  tiles: Array<{ group: THREE.Group; x: number; half: number }>;
   /** What its frames are drawn with, so more can be hung as the walk goes on. */
   zoom: number;
   cornice: number;
   shadowCanvas: HTMLCanvasElement;
   shadowTexture: THREE.Texture;
   textureOf: (canvas: HTMLCanvasElement) => THREE.Texture;
+}
+
+/** How far along the hall (meters) one of a sprite's things hangs: its wall's place plus its own. */
+function alongHall(object: THREE.Object3D): number {
+  return object.parent!.parent!.position.x + object.position.x;
 }
 
 function setClipping(wall: WallParts, planes: THREE.Plane[]): void {
@@ -181,6 +223,12 @@ function setClipping(wall: WallParts, planes: THREE.Plane[]): void {
 
 /** Furthest down the hall (from facing the wall) the old gallery is hung for: beyond it, frames are too far to see. */
 const MAX_SEEN_ANGLE = (80 * Math.PI) / 180;
+/**
+ * Frames further down the hall than this (from facing the wall) aren't
+ * drawn: that far along, the wall is so foreshortened that thousands of
+ * frames crowd into a sliver of the screen, and drawing them stalls the walk.
+ */
+const MAX_DRAWN_ANGLE = (80 * Math.PI) / 180;
 /** How far past the edge of the view the old gallery is hung, in view widths. */
 const SEEN_MARGIN_SCREENS = 0.5;
 
@@ -307,7 +355,7 @@ export class WallWalkScene {
    */
   private frontier = 0;
   /** The old gallery's frames not hung yet, nearest first: hung once they're behind the frontier. */
-  private pending: Array<{ sprite: PixiSceneSprite; index: number; far: number }> = [];
+  private pending: Array<{ sprite: IntroSprite; index: number; far: number }> = [];
   private destination: WallParts | null = null;
   /** The planes the old and new galleries' plaster stop at: moved to the column once it goes up. */
   private readonly sourcePlane = new THREE.Plane(new THREE.Vector3(1, 0, 0), 0);
@@ -321,6 +369,10 @@ export class WallWalkScene {
   private readonly loadQueue: LoadJob[] = [];
   private readonly sharpQueue: LoadJob[] = [];
   private loading = 0;
+  /** Where the visitor was looking when the queue was last put in order, and when; null once more were queued. */
+  private sortedFor: { queue: LoadJob[]; looking: number; at: number } | null = null;
+  /** Decoded photos waiting their turn to go on the wall (a few a frame). */
+  private readonly uploadTurns: Array<() => void> = [];
   private clipping: THREE.Plane[] = [];
   /**
    * Where the gallery being hung stops along the wall: at a column `at`
@@ -356,6 +408,9 @@ export class WallWalkScene {
     this.renderer.toneMapping = THREE.NoToneMapping;
     this.renderer.outputColorSpace = THREE.LinearSRGBColorSpace;
     this.renderer.localClippingEnabled = true;
+    // Reading back every shader's log as it compiles stalls the walk; only
+    // worth it while developing.
+    this.renderer.debug.checkShaderErrors = import.meta.env.DEV;
     this.renderer.domElement.dataset['testid'] = 'wall-intro-canvas';
     container.appendChild(this.renderer.domElement);
 
@@ -390,7 +445,7 @@ export class WallWalkScene {
       this.walls.push(source);
       this.pending = options.from.sprites
         .map((sprite, index) => {
-          const outline = this.place(sprite.frame ?? sprite, options.from.zoom);
+          const outline = this.place(sprite.frame ?? sprite, sprite.zoom ?? options.from.zoom);
           return { sprite, index, far: this.sign * outline.x + outline.width / 2 };
         })
         .sort((a, b) => a.far - b.far);
@@ -422,9 +477,52 @@ export class WallWalkScene {
     scene.scene.traverse((object) => {
       object.visible = true;
     });
+    scene.addShaderVariants();
     scene.renderer.compile(scene.scene, scene.camera);
+    // Clipped versions are only built when drawn (compile leaves clipping
+    // out): one frame, never shown, builds them too.
+    scene.renderer.render(scene.scene, scene.camera);
     // Kept (out of sight), so its compiled shaders stay in use for the next walk.
     shared.warmScene = scene;
+  }
+
+  /**
+   * The versions of the scene's materials a walk draws later but a fresh
+   * scene doesn't have yet: with a photo loaded into them, and cut off at
+   * the column (the new gallery), each on a mesh of its own in the scene
+   * so they're compiled with it. Kept with the warm scene, so their
+   * shaders stay compiled (three.js drops a shader nothing uses).
+   */
+  private addShaderVariants(): void {
+    const pixel = new THREE.DataTexture(new Uint8Array([255, 255, 255, 255]), 1, 1);
+    pixel.needsUpdate = true;
+    const plane = new THREE.Plane(new THREE.Vector3(1, 0, 0), 0);
+    const geometry = new THREE.PlaneGeometry(0.01, 0.01);
+    const seen = new Set<string>();
+    const variants: THREE.Mesh[] = [];
+    this.scene.traverse((object) => {
+      if (!(object instanceof THREE.Mesh) || Array.isArray(object.material)) return;
+      const material = object.material as THREE.Material & { map?: THREE.Texture | null; emissiveMap?: THREE.Texture | null };
+      if (!(material instanceof THREE.MeshLambertMaterial || material instanceof THREE.MeshBasicMaterial)) return;
+      for (const withMap of material.map ? [true] : [false, true]) {
+        for (const clipped of [false, true]) {
+          const key = [material.type, withMap, clipped, material.transparent, material.side, material.depthTest, material.colorWrite].join('|');
+          if (seen.has(key)) continue;
+          seen.add(key);
+          const variant = bent(material.clone()) as typeof material;
+          if (withMap && !material.map) {
+            variant.map = pixel;
+            if ('emissiveMap' in variant) variant.emissiveMap = pixel;
+          }
+          variant.clippingPlanes = clipped ? [plane] : [];
+          variants.push(new THREE.Mesh(geometry, variant));
+        }
+      }
+    });
+    for (const mesh of variants) {
+      mesh.frustumCulled = false;
+      this.scene.add(mesh);
+    }
   }
 
   /**
@@ -447,9 +545,12 @@ export class WallWalkScene {
     this.clipping = [];
     this.edge = null;
     this.walls.push(this.destination);
-    // Its photos first, those in its view before the rest.
+    // The photos in its view first, ahead of everything (the walk waits for
+    // them); the rest load as the visitor looks their way.
     const view = this.inView(this.destination.photos, group.position.x);
-    void this.loadPhotos(this.destination.photos, true, group.position.x);
+    const inView = new Set(view);
+    void this.loadPhotos(view, true, group.position.x);
+    void this.loadPhotos(this.destination.photos.filter((mesh) => !inView.has(mesh)), false, group.position.x);
     let up = false;
     const putUp = () => {
       if (up || this.disposed) return;
@@ -494,7 +595,7 @@ export class WallWalkScene {
       const geometry = mesh.geometry as THREE.PlaneGeometry;
       const { width, height } = geometry.parameters;
       return (
-        Math.abs(mesh.parent!.position.x + mesh.position.x - centerX) < halfWidth + width / 2 &&
+        Math.abs(alongHall(mesh) - centerX) < halfWidth + width / 2 &&
         Math.abs(mesh.position.y) < halfHeight + height / 2
       );
     });
@@ -539,6 +640,8 @@ export class WallWalkScene {
   dispose(): void {
     this.disposed = true;
     this.abort.abort();
+    // Photos still waiting their turn find the walk gone and let go.
+    for (const turn of this.uploadTurns.splice(0)) turn();
     this.renderer.setAnimationLoop(null);
     for (const item of this.disposables) item.dispose();
     for (const bitmap of this.bitmaps) bitmap.close();
@@ -702,7 +805,7 @@ export class WallWalkScene {
   /** A gallery's wall in `group`, its surface up but nothing hung on it yet. */
   private startWall(wall: WalkWall, group: THREE.Group): WallParts {
     const { tuning } = this.options;
-    const parts = { group, raised: [], photos: [], zoom: wall.zoom } as unknown as WallParts;
+    const parts = { group, raised: [], raisedDepth: null, raisedDone: 0, photos: [], tiles: [], zoom: wall.zoom } as unknown as WallParts;
     this.scene.add(group);
 
     // The wall's lit surface up to the cornice; it fades away as the view
@@ -745,14 +848,24 @@ export class WallWalkScene {
   }
 
   /** Hang one of the 2D wall's sprites (its shadows, frame and photo) on a wall; its photo loads later. */
-  private hangSprite(parts: WallParts, sprite: PixiSceneSprite, index: number): THREE.Mesh | null {
+  private hangSprite(parts: WallParts, sprite: IntroSprite, index: number): THREE.Mesh | null {
     const { tuning } = this.options;
-    const { group, zoom, shadowCanvas, shadowTexture, textureOf } = parts;
+    const { shadowCanvas, shadowTexture, textureOf } = parts;
+    // Away from the views it starts and ends on, a walk hangs the wall's
+    // frames larger (see `introSprites`).
+    const zoom = sprite.zoom ?? parts.zoom;
+    // Its things go together, so frames out of sight can be skipped as one
+    // (three.js can't cull them itself: the hall's bend moves them).
+    const tile = new THREE.Group();
+    tile.matrixAutoUpdate = false;
     // Nothing of it shows until its photo has loaded.
     const hidden: THREE.Object3D[] = [];
     const hide = (into: THREE.Group, object: THREE.Object3D) => {
       object.visible = false;
       object.frustumCulled = false;
+      // Placed once; only the lift moves it (see applyPose).
+      object.matrixAutoUpdate = false;
+      object.updateMatrix();
       hidden.push(object);
       into.add(object);
     };
@@ -762,13 +875,17 @@ export class WallWalkScene {
     // Nothing reaches the column: the gallery ends short of it, as a
     // gallery wall would against a pillar, instead of being cut off.
     if (this.edge) {
-      const x = group.position.x + outline.x;
+      const x = parts.group.position.x + outline.x;
       const near = this.edge.keep === 1 ? x - outline.width / 2 : x + outline.width / 2;
       if (this.edge.keep * (near - this.edge.at) < COLUMN_CLEARANCE) return null;
     }
+    parts.group.add(tile);
+    parts.tiles.push({ group: tile, x: outline.x, half: outline.width / 2 });
     // The 2D wall's draw order: each tile's shadows, then its frame, then its photo.
     const zIndex = sprite.zOrder ?? index;
-    for (const [layerIndex, layer] of (sprite.shadows ?? []).entries()) {
+    // Larger frames away from the views are seen from further off: no
+    // shadows, which halves what's drawn for them.
+    for (const [layerIndex, layer] of (sprite.zoom ? [] : (sprite.shadows ?? [])).entries()) {
       const scale = layer.blur / SHADOW_SLICE_BLUR_PX;
       const rect = this.place(
         { x: layer.x - layer.blur, y: layer.y - layer.blur, width: layer.width + 2 * layer.blur, height: layer.height + 2 * layer.blur },
@@ -788,7 +905,7 @@ export class WallWalkScene {
       const mesh = new THREE.Mesh(geometry, material);
       mesh.position.set(rect.x, rect.y, 0);
       mesh.renderOrder = zIndex - 0.9 + layerIndex * 0.1;
-      hide(group, mesh);
+      hide(tile, mesh);
       this.disposables.push(geometry, material);
     }
 
@@ -808,18 +925,22 @@ export class WallWalkScene {
         const border = slice.border * (frame.moulding / slice.moulding) * zoom * this.metersPerPx;
         face = nineSlice(rect.width, rect.height, border, slice.border / slice.canvas.width);
       }
-      const sides = frameSides(rect.width, rect.height);
-      const sideMesh = new THREE.Mesh(sides, this.litMaterial(texture));
-      sideMesh.position.set(rect.x, rect.y, 0);
-      sideMesh.renderOrder = zIndex - 0.6;
-      hide(group, sideMesh);
-      parts.raised.push({ object: sideMesh, depth, scale: true });
+      // Larger frames away from the views are seen from further off: no sides.
+      if (!sprite.zoom) {
+        const sides = frameSides(rect.width, rect.height);
+        const sideMesh = new THREE.Mesh(sides, this.litMaterial(texture));
+        sideMesh.position.set(rect.x, rect.y, 0);
+        sideMesh.renderOrder = zIndex - 0.6;
+        hide(tile, sideMesh);
+        parts.raised.push({ object: sideMesh, depth, scale: true });
+        this.disposables.push(sides);
+      }
       const faceMesh = new THREE.Mesh(face, this.litMaterial(texture));
       faceMesh.position.set(rect.x, rect.y, 0);
       faceMesh.renderOrder = zIndex - 0.5;
-      hide(group, faceMesh);
+      hide(tile, faceMesh);
       parts.raised.push({ object: faceMesh, depth, scale: false });
-      this.disposables.push(face, sides);
+      this.disposables.push(face);
     }
 
     const rect = this.place(sprite, zoom);
@@ -830,7 +951,7 @@ export class WallWalkScene {
     mesh.position.set(rect.x, rect.y, 0);
     mesh.renderOrder = zIndex;
     mesh.userData['sprite'] = sprite;
-    hide(group, mesh);
+    hide(tile, mesh);
     parts.raised.push({ object: mesh, depth: depth * 0.6, scale: false });
     parts.photos.push(mesh);
     this.disposables.push(geometry);
@@ -841,7 +962,8 @@ export class WallWalkScene {
   /**
    * Load photos, nearest the middle of the view they're seen from (`centerX`
    * meters along: where the visitor is, by default) first, a few at a time;
-   * `first` puts them ahead of any still waiting. Like the 2D wall, each
+   * `first` puts them ahead of any still waiting; the rest load nearest
+   * where the visitor is looking first (see `nextJob`). Like the 2D wall, each
    * shows its thumbnail first and its sharp size once that's in, except
    * those in `sharpNow` (on screen as the 3D takes over from the 2D wall,
    * which already shows them sharp). Resolves once each shows something.
@@ -853,18 +975,22 @@ export class WallWalkScene {
     sharpNow: ReadonlySet<THREE.Mesh> = new Set(),
   ): Promise<void> {
     if (this.options.prewarm) return Promise.resolve();
-    const away = (mesh: THREE.Mesh) => Math.hypot(mesh.parent!.position.x + mesh.position.x - centerX, mesh.position.y);
+    const away = (mesh: THREE.Mesh) => Math.hypot(alongHall(mesh) - centerX, mesh.position.y);
     const sorted = meshes.slice().sort((a, b) => away(a) - away(b));
     const jobs = sorted.map((mesh): LoadJob => {
       mesh.userData['done'] = new Promise<void>((resolve) => {
         mesh.userData['loaded'] = resolve;
       });
-      const sharp = (mesh.userData['sprite'] as PixiSceneSprite).src;
-      const preview = thumbnailOf(sharp);
-      return sharpNow.has(mesh) || preview === sharp ? { mesh, src: sharp, then: null } : { mesh, src: preview, then: sharp };
+      const sprite = mesh.userData['sprite'] as IntroSprite;
+      const sharp = sprite.src;
+      // What the 2D wall shows zoomed out, already in the browser's cache.
+      const preview = sprite.preview;
+      return sharpNow.has(mesh) || preview === sharp
+        ? { mesh, src: sharp, then: null, urgent: first }
+        : { mesh, src: preview, then: sharp, urgent: first };
     });
-    if (first) this.loadQueue.unshift(...jobs);
-    else this.loadQueue.push(...jobs);
+    this.loadQueue.push(...jobs);
+    this.sortedFor = null;
     this.pumpLoads();
     return this.whenLoaded(sorted);
   }
@@ -877,7 +1003,7 @@ export class WallWalkScene {
   /** Loads a few at a time: thumbnails first, then the sharp sizes. */
   private pumpLoads(): void {
     while (this.loading < MAX_CONCURRENT_LOADS && !this.disposed) {
-      const job = this.loadQueue.shift() ?? this.sharpQueue.shift();
+      const job = this.nextJob();
       if (!job) return;
       this.loading += 1;
       void this.loadPhoto(job.mesh, job.src)
@@ -886,22 +1012,45 @@ export class WallWalkScene {
           this.loading -= 1;
           if (!shown && job.then) {
             // No thumbnail: wait for the sharp size instead.
-            this.loadQueue.unshift({ mesh: job.mesh, src: job.then, then: null });
+            this.loadQueue.unshift({ mesh: job.mesh, src: job.then, then: null, urgent: job.urgent });
           } else {
             (job.mesh.userData['loaded'] as (() => void) | undefined)?.();
-            if (job.then) this.sharpQueue.push({ mesh: job.mesh, src: job.then, then: null });
+            if (job.then) this.sharpQueue.push({ mesh: job.mesh, src: job.then, then: null, urgent: false });
           }
           this.pumpLoads();
         });
     }
   }
 
+  /**
+   * The next photo to load: an urgent one, in the order they came; else
+   * the one nearest where the visitor is looking along the wall, so the
+   * wall they walk into fills first rather than the one they passed.
+   * Sharp sizes wait until every photo shows something.
+   */
+  private nextJob(): LoadJob | undefined {
+    const queue = this.loadQueue.length > 0 ? this.loadQueue : this.sharpQueue;
+    if (queue.length === 0) return undefined;
+    const { position, rotation } = this.camera;
+    const looking = position.x - position.z * Math.tan(rotation.y);
+    const now = performance.now();
+    const sorted = this.sortedFor;
+    // Put in order again when more were queued, or the view has moved on.
+    if (!sorted || sorted.queue !== queue || Math.abs(looking - sorted.looking) > this.viewWidth / 4 || now - sorted.at > RESORT_MS) {
+      const away = new Map(queue.map((job) => [job, Math.hypot(alongHall(job.mesh) - looking, job.mesh.position.y)]));
+      queue.sort((a, b) => Number(b.urgent) - Number(a.urgent) || away.get(a)! - away.get(b)!);
+      this.sortedFor = { queue, looking, at: now };
+    }
+    return queue.shift();
+  }
+
   /** Load one image onto a photo (replacing what it showed). True once it shows. */
   private async loadPhoto(mesh: THREE.Mesh, src: string): Promise<boolean> {
     const sprite = mesh.userData['sprite'] as PixiSceneSprite;
-    const response = await fetch(src, { signal: this.abort.signal });
-    if (!response.ok) return false;
-    const bitmap = await createImageBitmap(await response.blob(), { imageOrientation: 'flipY' });
+    const bitmap = await decodedPhoto(src, this.abort.signal);
+    if (!bitmap) return false;
+    // Once walking, a few a frame (see tick); before, straight on.
+    if (this.lastFrame !== null && !this.done) await new Promise<void>((resolve) => this.uploadTurns.push(resolve));
     if (this.disposed) {
       bitmap.close();
       return false;
@@ -953,6 +1102,7 @@ export class WallWalkScene {
     const { script, tuning } = this.options;
     const seconds = this.scriptSeconds + dt;
     this.scriptSeconds = seconds;
+    for (let turn = 0; turn < UPLOADS_PER_FRAME && this.uploadTurns.length > 0; turn += 1) this.uploadTurns.shift()!();
     // Until the new gallery is there, the old one goes on ahead of the
     // walk, past as far down the hall as the visitor can see.
     if (this.walk && !this.columnUp) {
@@ -977,6 +1127,29 @@ export class WallWalkScene {
     this.renderer.render(this.scene, this.camera);
   };
 
+  /**
+   * On a switch, only frames within sight along the hall are drawn: as far
+   * as the visitor can see either way (as `seenAlong` reckons the way they
+   * walk), and a little more.
+   */
+  private cullOutOfSight(pose: WalkPose): void {
+    if (!this.walk) return;
+    const halfWidth = Math.atan(Math.tan((this.options.tuning.fovDegrees * Math.PI) / 360) * this.camera.aspect);
+    const reach = (angle: number) =>
+      pose.z * Math.tan(Math.min(MAX_DRAWN_ANGLE, Math.max(0, angle) + halfWidth)) + (SEEN_MARGIN_SCREENS + 1) * this.viewWidth;
+    const ahead = reach(-this.sign * pose.yaw);
+    const behind = reach(this.sign * pose.yaw);
+    const low = pose.x - (this.sign > 0 ? behind : ahead);
+    const high = pose.x + (this.sign > 0 ? ahead : behind);
+    for (const wall of this.walls) {
+      const offset = wall.group.position.x;
+      for (const tile of wall.tiles) {
+        const x = offset + tile.x;
+        tile.group.visible = x + tile.half >= low && x - tile.half <= high;
+      }
+    }
+  }
+
   private applyPose(pose: WalkPose): void {
     const { tuning } = this.options;
     this.camera.position.set(pose.x, 0, pose.z);
@@ -987,12 +1160,19 @@ export class WallWalkScene {
     bend.uBendX.value = pose.x;
     this.sky.position.copy(this.camera.position);
     this.skyMaterial.uniforms['uTime']!.value = this.scriptSeconds;
+    this.cullOutOfSight(pose);
     // Frames stand off the wall, then settle flat onto it.
     for (const wall of this.walls) {
-      for (const { object, depth, scale } of wall.raised) {
+      // Only when the lift changes, or for frames hung since.
+      const from = wall.raisedDepth === pose.depth ? wall.raisedDone : 0;
+      for (let index = from; index < wall.raised.length; index += 1) {
+        const { object, depth, scale } = wall.raised[index]!;
         if (scale) object.scale.z = Math.max(1e-4, depth * pose.depth);
         else object.position.z = depth * pose.depth;
+        object.updateMatrix();
       }
+      wall.raisedDepth = pose.depth;
+      wall.raisedDone = wall.raised.length;
       wall.surface.opacity = pose.depth;
     }
     // 3D light while walking; flat, exactly the 2D wall's colors. Balanced

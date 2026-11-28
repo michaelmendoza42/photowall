@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo } from 'react';
+import { useCallback, useEffect, useMemo, useRef } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import {
   flattenPhotoPages,
@@ -31,7 +31,11 @@ export interface WallPhotos {
   firstPage: PhotosQuerySuccessResponse | undefined;
   /** The filters the photos were asked for. */
   queryFilters: PhotosQueryFilters;
-  /** Same albums, same key: a refetch keeps the viewer's place on the wall. */
+  /**
+   * The albums the wall's photos are of (same albums, same key: a refetch
+   * keeps the viewer's place on the wall). While newly picked albums load
+   * under the last ones (`keepPrevious`), it's still the last ones' key.
+   */
   selectionKey: string;
   onLoadMore: () => void;
 }
@@ -46,6 +50,7 @@ export function useWallPhotos({
   enabled,
   guestView,
   statusSnapshotId,
+  keepPrevious = false,
 }: {
   filters: ActiveFilters;
   /** The curator hides photos already reviewed. */
@@ -54,6 +59,11 @@ export function useWallPhotos({
   guestView: boolean;
   /** The library's current snapshot. */
   statusSnapshotId: string | null;
+  /**
+   * Newly picked albums load under the wall that's up instead of taking
+   * it down (a walk to them covers the wait), so the wall isn't rebuilt.
+   */
+  keepPrevious?: boolean;
 }): WallPhotos {
   const queryFilters = useMemo(
     () => ({
@@ -71,6 +81,7 @@ export function useWallPhotos({
     enabled,
     limit: devPageSize ?? PHOTOS_PAGE_MAX_LIMIT,
     viewAsGuest: guestView,
+    keepPrevious,
   });
 
   // Snapshot-changed coherence: if any page in the loaded set carries
@@ -117,10 +128,15 @@ export function useWallPhotos({
     void photosQuery.fetchNextPage();
   }, [photosQuery.hasNextPage, photosQuery.isFetchingNextPage, photosQuery.fetchNextPage]);
 
-  const selectionKey = useMemo(
+  const requestedKey = useMemo(
     () => JSON.stringify([queryFilters, guestView]),
     [queryFilters, guestView],
   );
+  // The key of the albums actually showing: the last ones' while the new
+  // ones load in their place.
+  const shownKeyRef = useRef(requestedKey);
+  if (!photosQuery.isPlaceholderData) shownKeyRef.current = requestedKey;
+  const selectionKey = shownKeyRef.current;
 
   return {
     photosQuery,

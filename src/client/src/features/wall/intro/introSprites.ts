@@ -3,10 +3,11 @@
 // layout and render window the 2D wall draws from.
 
 import type { LayoutOverscan } from '../../../state/layout.js';
-import type { WallMediaSourceResolver } from '../../../lib/mediaSourceResolver.js';
+import { resolveWallMediaSource, type WallMediaSourceResolver } from '../../../lib/mediaSourceResolver.js';
 import type { PackerResult } from '../../layout/packer.js';
 import {
   buildPixiSceneSprites,
+  overviewVariant,
   type PixiSceneSprite,
   type PixiSceneTileInput,
 } from '../pixiScene.js';
@@ -26,6 +27,8 @@ export interface IntroWallSource {
   /** Adds what the 2D wall adds to each tile (frames, shadows, versions, featured). */
   decorate: (tile: PixiSceneTileInput) => PixiSceneTileInput;
   mediaSourceResolver?: WallMediaSourceResolver;
+  /** The 2D wall shows zoomed-out photos at the mini tier (see wallUsesMiniThumbnails). */
+  miniThumbnails?: boolean;
   /** Zoom the 2D wall about the middle of the screen (a switch starts its walk this way, before the 3D is up). */
   zoomAtCenter?: (zoom: number) => void;
   /** Pan the 2D wall sideways by this many world units. */
@@ -42,21 +45,38 @@ export interface IntroRegion {
 }
 
 /**
+ * One of the 2D wall's sprites, with the image it shows zoomed out (its
+ * overview tier): the one the 2D wall has already loaded, or prefetched,
+ * so the 3D shows it at once.
+ */
+export type IntroSprite = PixiSceneSprite & {
+  preview: string;
+  /** The zoom it's drawn at when not the wall's own (a walk's larger frames away from its views). */
+  zoom?: number;
+};
+
+/**
  * The 2D wall's sprites over `region` around its view, in its world units
  * relative to the view (so the ones in view are exactly the sprites the 2D
  * wall draws).
  */
-export function introSprites(source: IntroWallSource, region: IntroRegion): PixiSceneSprite[] {
-  const { packed, worldWidth, camera, zoom, viewport } = source;
+export function introSprites(source: IntroWallSource, region: IntroRegion, scale = 1): IntroSprite[] {
+  const { packed, worldWidth, camera, viewport } = source;
+  // Larger than the wall draws them: the same wall magnified about its view.
+  const zoom = source.zoom * scale;
   const screenWidth = viewport.width / zoom;
   const screenHeight = viewport.height / zoom;
   const marginX = ((region.across - 1) / 2 - (region.shift ?? 0)) * screenWidth;
   const marginTop = (region.above - 0.5) * screenHeight;
+  // The camera is the view's top left: magnified about the view's middle,
+  // the top left moves in toward it.
+  const left = camera.x + (viewport.width / 2) * (1 / source.zoom - 1 / zoom);
+  const top = camera.y + (viewport.height / 2) * (1 / source.zoom - 1 / zoom);
   const model = projectSingleStreamSceneModel({
     packed,
     worldWidth,
-    cameraX: camera.x - marginX,
-    cameraY: camera.y - marginTop,
+    cameraX: left - marginX,
+    cameraY: top - marginTop,
     zoom,
     viewportWidth: viewport.width * region.across,
     viewportHeight: viewport.height * (region.above + region.below),
@@ -65,10 +85,31 @@ export function introSprites(source: IntroWallSource, region: IntroRegion): Pixi
   const tiles = model.pixiTiles.map((tile) =>
     source.decorate({ ...tile, x: tile.x - marginX, rowOffsetTop: tile.rowOffsetTop - marginTop }),
   );
+  const miniThumbnails = source.miniThumbnails === true;
+  const previews = new Map(
+    tiles.map((tile) => [
+      tile.key,
+      resolveWallMediaSource(
+        {
+          id: tile.photoId,
+          width: tile.sourceWidth ?? 0,
+          height: tile.sourceHeight ?? 0,
+          mtimeMs: tile.sourceMtimeMs,
+          editVersion: tile.sourceEditVersion,
+        },
+        overviewVariant(Math.max(tile.width, tile.height), source.pixelRatio, miniThumbnails),
+        source.mediaSourceResolver,
+      ),
+    ]),
+  );
   return buildPixiSceneSprites(
     tiles,
     zoom,
-    { width: viewport.width, height: viewport.height, pixelRatio: source.pixelRatio },
+    { width: viewport.width, height: viewport.height, pixelRatio: source.pixelRatio, miniThumbnails },
     source.mediaSourceResolver,
-  );
+  ).map((sprite) => ({
+    ...sprite,
+    preview: previews.get(sprite.key) ?? sprite.src,
+    ...(scale !== 1 ? { zoom } : {}),
+  }));
 }

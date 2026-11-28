@@ -186,16 +186,26 @@ export class SwitchWalk {
     const { tuning } = this;
     const end = endDistance(tuning);
     const lift = easeInOut((seconds - this.handoff) / tuning.switchLiftSeconds);
-    const { x } = this.along(seconds);
+    const { x, v } = this.along(seconds);
     const { p, depth } = this.arc(seconds);
     const sign = this.direction === 'right' ? 1 : -1;
-    // Turned toward the way it goes most at the arc's middle (turning right
-    // is a negative yaw), facing the wall at both ends.
-    const facing = Math.sin(Math.PI * p) ** 2;
+    const z = end + depth * Math.sin(Math.PI * p);
+    // Facing the way they walk, turned round as far as their speed takes
+    // them (turning right is a negative yaw); square to the wall until the
+    // 3D has lifted off the flat 2D wall, which can't turn.
+    const walking = -sign * ((tuning.switchGlanceDegrees * Math.PI) / 180) * Math.min(1, v / this.pace);
+    let yaw = walking * lift;
+    const plan = this.plan;
+    if (plan && seconds > plan.t0) {
+      // Arriving: the gaze eases from down the hall onto the new view's
+      // middle (its featured photo), square to it at the end.
+      const toView = Math.atan2(-sign * (plan.x1 - x), z);
+      yaw += (toView - yaw) * easeInOut((seconds - plan.t0) / plan.seconds);
+    }
     return {
       x: sign * x,
-      z: end + depth * Math.sin(Math.PI * p),
-      yaw: -sign * ((tuning.switchGlanceDegrees * Math.PI) / 180) * facing,
+      z,
+      yaw,
       pitch: 0,
       depth: Math.min(lift, fadeOut(p, 1 - tuning.flattenShare)),
     };

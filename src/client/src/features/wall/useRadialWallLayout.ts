@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, type MutableRefObject } from 'react';
+import { useEffect, useMemo, useRef, useState, type MutableRefObject } from 'react';
 import type { PhotoQueryRecord } from '../../../../shared/api/photos.js';
 import { panTo, withWorldBounds, type CameraState } from '../../state/camera.js';
 import {
@@ -13,6 +13,8 @@ import { resolvePhotoFrame } from '../layout/featuredFrames.js';
 import type { RadialWallLayout } from '../layout/radialWall.js';
 import { computeWorldWidth, REFERENCE_VIEWPORT, REFERENCE_WORLD_WIDTH } from '../layout/worldWidth.js';
 import { buildWallLayout, type WallLayout } from '../layout/wallLayout.js';
+import type { WallLayoutReply, WallLayoutRequest } from './wallLayout.worker.js';
+import { walkthroughsEnabled } from './shell/useWalkthroughs.js';
 
 /**
  * The box featured photos are laid out to fill: square, so a portrait
@@ -47,6 +49,8 @@ export function useRadialWallLayout(input: {
   spacing?: WallSpacing;
   /** Featured photos hang framed on walls without frames too (default). */
   featuredFrames?: boolean;
+  /** Which albums the photos are of: other albums lay out in the background (see below). */
+  selectionKey?: string;
 }): WallLayout {
   const {
     photos,
@@ -55,26 +59,108 @@ export function useRadialWallLayout(input: {
     viewport,
     spacing = 'none',
     featuredFrames = true,
+    selectionKey = '',
   } = input;
-  const reference = useMemo(
-    () =>
-      buildWallLayout({
-        photos,
-        groupedFoundation,
-        referenceWidth: REFERENCE_WORLD_WIDTH,
-        featuredPhotoIds,
-        featuredBox: REFERENCE_FEATURED_BOX,
-        spacing,
-        featuredFrames,
-      }),
-    [photos, groupedFoundation, featuredPhotoIds, spacing, featuredFrames],
-  );
+  const reference = useBackgroundLayout({ photos, groupedFoundation, featuredPhotoIds, spacing, featuredFrames }, selectionKey);
   const width = viewport?.width ?? REFERENCE_VIEWPORT.width;
   const height = viewport?.height ?? REFERENCE_VIEWPORT.height;
   // Until the wall knows its size, lay out nothing: a wall at the wrong
   // scale would open on the wrong center.
-  const scale = width > 0 && height > 0 ? fitScale(reference, { width, height }) : 0;
+  const scale = width > 0 && height > 0 && reference.packedPhotoCount > 0 ? fitScale(reference, { width, height }) : 0;
   return useMemo(() => scaleWallLayout(reference, scale), [reference, scale]);
+}
+
+type LayoutInputs = {
+  photos: readonly PhotoQueryRecord[];
+  groupedFoundation: GroupedWallFoundation | null;
+  featuredPhotoIds: ReadonlySet<string> | undefined;
+  spacing: WallSpacing;
+  featuredFrames: boolean;
+};
+
+const EMPTY_LAYOUT = buildWallLayout({ photos: [], referenceWidth: 0, featuredBox: null, spacing: 'none' });
+
+function layoutOf(inputs: LayoutInputs): WallLayout {
+  return buildWallLayout({
+    ...inputs,
+    referenceWidth: REFERENCE_WORLD_WIDTH,
+    featuredBox: REFERENCE_FEATURED_BOX,
+  });
+}
+
+let layoutWorker: Worker | null | undefined;
+let nextRequest = 0;
+/** The one layout worker, or null where there are no workers (tests). */
+function sharedWorker(): Worker | null {
+  if (layoutWorker === undefined) {
+    layoutWorker =
+      typeof Worker === 'undefined'
+        ? null
+        : new Worker(new URL('./wallLayout.worker.ts', import.meta.url), { type: 'module' });
+  }
+  return layoutWorker;
+}
+
+/**
+ * The wall's layout for the reference window. A big album takes a second
+ * or more to lay out; where picking other albums walks to them in 3D, the
+ * new albums lay out on a worker so the walk keeps moving, and show
+ * nothing until theirs is ready (the walk mustn't take the old wall for
+ * the new one). Everything else lays out at once, as it always has: the
+ * first wall, the same albums' refreshed photos, a new spacing.
+ */
+function useBackgroundLayout(inputs: LayoutInputs, selectionKey: string): WallLayout {
+  const { photos, groupedFoundation, featuredPhotoIds, spacing, featuredFrames } = inputs;
+  const [done, setDone] = useState<{ inputs: LayoutInputs; layout: WallLayout } | null>(null);
+  const shown = useRef<{ key: string; layout: WallLayout } | null>(null);
+  const worker = sharedWorker();
+  const same = (a: LayoutInputs | undefined) =>
+    a !== undefined &&
+    a.photos === photos &&
+    a.groupedFoundation === groupedFoundation &&
+    a.featuredPhotoIds === featuredPhotoIds &&
+    a.spacing === spacing &&
+    a.featuredFrames === featuredFrames;
+  const ready = same(done?.inputs);
+  const [walksOn] = useState(walkthroughsEnabled);
+  // Other albums than the wall showed, with a walk to cover the wait.
+  const background = worker !== null && walksOn && shown.current !== null && shown.current.key !== selectionKey;
+  const now = !ready && !background;
+  const immediate = useMemo(
+    () => (now ? layoutOf({ photos, groupedFoundation, featuredPhotoIds, spacing, featuredFrames }) : null),
+    [now, photos, groupedFoundation, featuredPhotoIds, spacing, featuredFrames],
+  );
+  useEffect(() => {
+    if (immediate) setDone({ inputs: { photos, groupedFoundation, featuredPhotoIds, spacing, featuredFrames }, layout: immediate });
+  }, [immediate]);
+  useEffect(() => {
+    if (ready || now || !worker) return undefined;
+    const sent = { photos, groupedFoundation, featuredPhotoIds, spacing, featuredFrames };
+    const id = (nextRequest += 1);
+    const onReply = (event: MessageEvent<WallLayoutReply>) => {
+      if (event.data.id === id) setDone({ inputs: sent, layout: event.data.layout });
+    };
+    worker.addEventListener('message', onReply);
+    const request: WallLayoutRequest = {
+      id,
+      input: {
+        photos: [...photos],
+        groupedFoundation,
+        ...(featuredPhotoIds ? { featuredPhotoIds } : {}),
+        spacing,
+        featuredFrames,
+        referenceWidth: REFERENCE_WORLD_WIDTH,
+        featuredBox: REFERENCE_FEATURED_BOX,
+      },
+    };
+    worker.postMessage(request);
+    return () => worker.removeEventListener('message', onReply);
+  }, [ready, now, worker, photos, groupedFoundation, featuredPhotoIds, spacing, featuredFrames]);
+  const layout = ready
+    ? done!.layout
+    : (immediate ?? (shown.current && shown.current.key === selectionKey ? shown.current.layout : EMPTY_LAYOUT));
+  shown.current = layout === EMPTY_LAYOUT ? shown.current : { key: selectionKey, layout };
+  return layout;
 }
 
 /**

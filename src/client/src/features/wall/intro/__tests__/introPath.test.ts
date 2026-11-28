@@ -168,6 +168,25 @@ describe('SwitchWalk', () => {
     }
   });
 
+  it('once locked onto the new view, settles in within a beat instead of lingering', () => {
+    // Locked on: within 3% of the view's width along the wall, and of its
+    // distance from it. A beat: 0.35 s.
+    const lock = 0.03;
+    const beat = 0.35;
+    for (const readyAt of [0.05, 1, 2.5, 5]) {
+      const walk = walkReadyAt(readyAt);
+      const done = walk.pose(walk.endsAt);
+      // The last moment it wasn't yet locked on (close along the wall and in depth).
+      let lockedAt = walk.endsAt;
+      for (let t = walk.endsAt; t >= 0; t -= 0.005) {
+        const pose = walk.pose(t);
+        if (Math.abs(pose.x - done.x) > lock * W || pose.z - end > lock * end) break;
+        lockedAt = t;
+      }
+      expect(walk.endsAt - lockedAt).toBeLessThanOrEqual(beat);
+    }
+  });
+
   it('lifts into 3D from when it takes over from the 2D wall, flat until then', () => {
     const walk = new SwitchWalk('right', W, T);
     walk.liftFrom(0.6);

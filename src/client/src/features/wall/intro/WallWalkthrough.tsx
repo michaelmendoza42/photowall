@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import type { WallSpacing } from '../../../../../shared/api/curation.js';
 import { endDistance, SwitchWalk, type SwitchDirection } from './introPath.js';
-import { introSprites, type IntroWallSource } from './introSprites.js';
+import { introSprites, type IntroSprite, type IntroWallSource } from './introSprites.js';
 import { INTRO_TUNING } from './introTuning.js';
 import type { WallWalkScene, WalkWall } from './wallWalkScene.js';
 
@@ -29,23 +29,45 @@ function settled(source: IntroWallSource | null): source is IntroWallSource {
 /**
  * A gallery's view and the wall around it, as the 2D wall draws it. Walking
  * away from it (`ahead`), it runs on that way as far as the walk could go
- * before giving up on the new gallery.
+ * before giving up on the new gallery. On a switch (`walk`), only the view
+ * is the 2D wall's own frames; around it hangs the same wall with larger
+ * frames, so there are far fewer to build and load as the walk passes.
  */
-function wallOf(source: IntroWallSource, ahead: SwitchDirection | null = null): WalkWall {
+function wallOf(source: IntroWallSource, ahead: SwitchDirection | null = null, walk = ahead !== null): WalkWall {
   const T = INTRO_TUNING;
   // As far as the walk goes before giving up, and as far down the hall as
   // can be seen from there (about six view widths).
   const further = ahead ? T.switchWalkScreensPerSecond * T.giveUpSeconds + 8 : 0;
-  return {
-    sprites: introSprites(source, {
-      across: INTRO_TUNING.regionScreensAcross + further,
-      shift: ((ahead === 'left' ? -1 : 1) * further) / 2,
-      // Up to the cornice, where the glass vault springs.
-      above: INTRO_TUNING.wallAboveEyeMeters / INTRO_TUNING.endViewHeightMeters,
-      below: INTRO_TUNING.regionScreensBelow,
-    }),
-    zoom: source.zoom,
+  const region = {
+    across: T.regionScreensAcross + further,
+    shift: ((ahead === 'left' ? -1 : 1) * further) / 2,
+    // Up to the cornice, where the glass vault springs.
+    above: T.wallAboveEyeMeters / T.endViewHeightMeters,
+    below: T.regionScreensBelow,
   };
+  if (!walk) return { sprites: introSprites(source, region), zoom: source.zoom };
+  const halfX = (T.switchNearScreens.across / 2) * source.viewport.width;
+  const halfY = (T.switchNearScreens.high / 2) * source.viewport.height;
+  /** How far a sprite's middle is from the view's (screen px at its zoom), and its half size there. */
+  const offset = (sprite: IntroSprite, zoom: number) => {
+    const rect = sprite.frame ?? sprite;
+    return {
+      x: Math.abs((rect.x + rect.width / 2) * zoom - source.viewport.width / 2),
+      y: Math.abs((rect.y + rect.height / 2) * zoom - source.viewport.height / 2),
+      w: (rect.width * zoom) / 2,
+      h: (rect.height * zoom) / 2,
+    };
+  };
+  const near = introSprites(source, region).filter((sprite) => {
+    const at = offset(sprite, source.zoom);
+    return at.x <= halfX && at.y <= halfY;
+  });
+  const farZoom = source.zoom * T.switchFarScale;
+  const far = introSprites(source, region, T.switchFarScale).filter((sprite) => {
+    const at = offset(sprite, farZoom);
+    return at.x - at.w > halfX || at.y - at.h > halfY;
+  });
+  return { sprites: [...near, ...far], zoom: source.zoom };
 }
 
 /**
@@ -216,7 +238,7 @@ export function WallWalkthrough({
                 (next) => next.selectionKey !== request.fromKey,
                 (next) => {
                   callbacks.current.onCommitted?.();
-                  sceneRef.current?.setDestination(wallOf(next));
+                  sceneRef.current?.setDestination(wallOf(next, null, true));
                 },
                 // The new wall never laid out: cut to the 2D wall as it is.
                 () => sceneRef.current?.finish(),

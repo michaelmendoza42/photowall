@@ -33,7 +33,7 @@ import { FRAMED_HOVER_MIN_SCALE, gripAt, type LiftGrip } from "../layout/frameLi
 import { useHoverCursorPan } from "./useHoverCursorPan.js";
 import { PixiWallSurface } from "./PixiWallSurface.js";
 import { WallSunlight } from "./WallSunlight.js";
-import { wallPixelRatio, wallTileZOrder, type PixiSceneTileInput } from "./pixiScene.js";
+import { wallPixelRatio, wallTileZOrder, wallUsesMiniThumbnails, type PixiSceneTileInput } from "./pixiScene.js";
 import type { IntroWallSource } from "./intro/introSprites.js";
 import { WallZoomControls } from "./WallZoomControls.js";
 import { ZoomDebugReadout } from "./ZoomDebugReadout.js";
@@ -461,6 +461,7 @@ export function WallCanvas(props: WallCanvasProps): JSX.Element {
 		featuredPhotoIds,
 		viewport: viewportSize,
 		spacing,
+		selectionKey,
 		featuredFrames,
 	});
 	const tileFrames = useTileFrames(packed, photos, photosById, randomFrames, featuredFrames);
@@ -1176,6 +1177,7 @@ export function WallCanvas(props: WallCanvasProps): JSX.Element {
 		overscan,
 		pixelRatio: wallPixelRatio(),
 		decorate: decorateTile,
+		miniThumbnails: wallUsesMiniThumbnails(),
 		...(mediaSourceResolver ? { mediaSourceResolver } : {}),
 		// Not clamped to the zoom range: it has to match the 3D step back exactly.
 		zoomAtCenter: (nextZoom: number) => {

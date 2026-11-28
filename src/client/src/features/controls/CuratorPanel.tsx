@@ -41,6 +41,9 @@ export interface CuratorPanelProps {
   rescanPending?: boolean;
   /** Play the walk-in intro again, ending on the current view (for tuning it). */
   onReplayIntro: () => void;
+  /** The experimental walk between albums is on in this browser (a feature flag). */
+  walkBetweenAlbums: boolean;
+  onWalkBetweenAlbumsChange: (on: boolean) => void;
   /** The wall shows what guests see; curator tools keep working. */
   previewAsGuest: boolean;
   onPreviewAsGuestChange: (on: boolean) => void;
@@ -343,6 +346,15 @@ export function CuratorPanel(props: CuratorPanelProps): JSX.Element {
             >
               Replay intro
             </button>
+            <label className="controls__toggle">
+              <input
+                type="checkbox"
+                data-testid="controls-walk-between-albums"
+                checked={props.walkBetweenAlbums}
+                onChange={(e) => props.onWalkBetweenAlbumsChange(e.target.checked)}
+              />
+              <span>Experimental: walk between albums (this browser, reloads)</span>
+            </label>
           </section>
         </section>
       )}

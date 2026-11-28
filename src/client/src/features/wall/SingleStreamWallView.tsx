@@ -26,7 +26,7 @@ import { useOverviewPrefetch } from "./useOverviewPrefetch.js";
 import { useCameraGlide } from "../../lib/useCameraGlide.js";
 import type { WallFocusNavigator } from "./focusNavigation.js";
 import { PixiWallSurface } from "./PixiWallSurface.js";
-import { wallPixelRatio, type PixiSceneTileInput } from "./pixiScene.js";
+import { wallPixelRatio, wallUsesMiniThumbnails, type PixiSceneTileInput } from "./pixiScene.js";
 import type { IntroWallSource } from "./intro/introSprites.js";
 import { WallSunlight } from "./WallSunlight.js";
 import { WallZoomControls } from "./WallZoomControls.js";
@@ -347,6 +347,7 @@ export function SingleStreamWallView(
 		featuredPhotoIds,
 		viewport: viewportSize,
 		spacing,
+		selectionKey,
 		featuredFrames,
 	});
 	const tileFrames = useTileFrames(packedLayout, photos, photosById, randomFrames, featuredFrames);
@@ -436,6 +437,7 @@ export function SingleStreamWallView(
 		overscan,
 		pixelRatio: wallPixelRatio(),
 		decorate: decorateTile,
+		miniThumbnails: wallUsesMiniThumbnails(),
 		...(mediaSourceResolver ? { mediaSourceResolver } : {}),
 		// Not clamped to the zoom range: it has to match the 3D step back exactly.
 		zoomAtCenter: (nextZoom: number) => {

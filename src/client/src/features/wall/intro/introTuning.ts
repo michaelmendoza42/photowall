@@ -54,6 +54,13 @@ export const INTRO_TUNING = {
   switchLiftSeconds: 0.35,
   /** Seconds a quick switch takes, from the old view to the new. */
   switchQuickSeconds: 4.5,
+  /**
+   * A switch hangs the 2D wall's own frames only around the views it starts
+   * and ends on (this many screens across and high)...
+   */
+  switchNearScreens: { across: 1.1, high: 1.1 },
+  /** ...and the rest of the wall magnified this much, fewer frames to build and load. */
+  switchFarScale: 3.2,
   /** Walking pace along the wall, in view widths a second. */
   switchWalkScreensPerSecond: 1.7,
   /** Seconds to get up to walking pace from the start. */
@@ -71,8 +78,12 @@ export const INTRO_TUNING = {
    * seconds; past that it holds still and the 3D carries on from there.
    */
   switchFlatLeadSeconds: 1,
-  /** How far the visitor turns to face down the hall at walking pace, in degrees. */
-  switchGlanceDegrees: 40,
+  /**
+   * How far the visitor turns to face down the hall at walking pace, in
+   * degrees (90 is straight along it): they face the way they walk, turning
+   * with their speed, and turn in to the new gallery's view as they arrive.
+   */
+  switchGlanceDegrees: 75,
   /**
    * Along the wall, the column between two galleries stands this many view
    * widths from the middle of the new gallery's view, and at least this far
