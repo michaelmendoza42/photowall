@@ -2,11 +2,12 @@ import { expect, test, type Page } from "@playwright/test";
 import { INTRO_SEEN_KEY, WALKTHROUGHS_KEY } from "./introSeen.js";
 
 // Contract: docs/product/photo-wall-experience.md, walking between
-// galleries. Picking other albums lifts the view into 3D, steps back,
-// walks left or right along the wall for as long as the new albums take to
-// load, past a marble column, and walks up to the new albums, which load on the
-// way; then the new 2D wall takes over. Picking again before the new albums are
-// placed walks to that pick instead; after, the picker waits until the walk
+// galleries. Picking other albums stands still on the view in 3D, with a
+// small "Loading…", until the new albums are laid out and every photo of both
+// walls is in; then it lifts off the wall, walks left or right along it past a
+// marble column and up to the new albums, with nothing loading in on the way,
+// and the new 2D wall takes over. Picking again before the new albums are
+// placed heads for that pick instead; after, the picker waits until the walk
 // arrives. Reduced motion switches straight away. The walk is behind a feature
 // flag (off by default, 2026-11-24): these turn it on; by default picking another
 // album fades to black and back instead.
@@ -64,6 +65,26 @@ test("picking another album walks to it in 3D, then the new wall takes over", as
 	await expect(walk).toHaveCount(0, { timeout: 180_000 });
 	await expect(page.getByTestId("wall-shell")).not.toHaveAttribute("data-walkthrough", /.+/);
 	await expect.poll(() => shownDirectories(page), { timeout: 30_000 }).toEqual(["2024/wedding-anna"]);
+});
+
+test("the walk stands still with a small Loading… until its photos are in, then walks", async ({ page }) => {
+	// Headless Chromium draws 3D in software, a few frames a second.
+	test.setTimeout(240_000);
+	await openReadyWall(page);
+	await pickAlbum(page, "2024/wedding-anna");
+
+	const walk = page.getByTestId("wall-intro");
+	const loading = page.getByTestId("wall-pick-loading");
+	// Standing still on the view: the note says it's loading.
+	await expect(walk).toHaveAttribute("data-walk-moving", "false", { timeout: 60_000 });
+	await expect(loading).toBeAttached();
+	await expect(loading).toHaveText("Loading…");
+	// Moving: the note is gone, and stays gone for the rest of the walk.
+	await expect(walk).toHaveAttribute("data-walk-moving", "true", { timeout: 120_000 });
+	await expect(loading).toHaveCount(0);
+	await expect(walk).toHaveCount(0, { timeout: 180_000 });
+	await expect(loading).toHaveCount(0);
+	await expect.poll(() => shownDirectories(page), { timeout: 60_000 }).toEqual(["2024/wedding-anna"]);
 });
 
 test("picking again before the new albums are placed walks to the latest pick instead", async ({ page }) => {
@@ -129,9 +150,20 @@ test.describe("with the walk flag off (the default)", () => {
 		const veil = page.getByTestId("wall-veil");
 		await page.getByTestId("controls-trigger").click();
 		await page.getByTestId("controls-folder-expand-2024").click();
+		// The wall can be dark for only a moment on a small library: note the
+		// veil's darkest every frame from the pick, so a poll can't miss it.
+		await veil.evaluate((el) => {
+			const w = window as unknown as { __darkest: number };
+			w.__darkest = 0;
+			const sample = () => {
+				w.__darkest = Math.max(w.__darkest, Number(getComputedStyle(el).opacity));
+				requestAnimationFrame(sample);
+			};
+			requestAnimationFrame(sample);
+		});
 		await page.getByTestId("controls-folder-2024/wedding-anna").click();
 		// Dark while the albums switch, never a walk.
-		await expect.poll(async () => Number(await veil.evaluate((el) => getComputedStyle(el).opacity)), { timeout: 5_000 }).toBeGreaterThan(0.9);
+		await expect.poll(() => page.evaluate(() => (window as unknown as { __darkest: number }).__darkest), { timeout: 5_000 }).toBeGreaterThan(0.9);
 		await expect(page.getByTestId("wall-intro")).toHaveCount(0);
 		await page.getByTestId("controls-trigger").click();
 		// Back up on the new albums.

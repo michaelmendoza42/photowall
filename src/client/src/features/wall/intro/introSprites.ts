@@ -53,6 +53,8 @@ export type IntroSprite = PixiSceneSprite & {
   preview: string;
   /** The zoom it's drawn at when not the wall's own (a walk's larger frames away from its views). */
   zoom?: number;
+  /** One of a walk's frames away from its views: painted flat into the wall's picture. */
+  far?: boolean;
 };
 
 /**

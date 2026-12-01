@@ -29,9 +29,8 @@ function settled(source: IntroWallSource | null): source is IntroWallSource {
 /**
  * A gallery's view and the wall around it, as the 2D wall draws it. Walking
  * away from it (`ahead`), it runs on that way as far as the walk could go
- * before giving up on the new gallery. On a switch (`walk`), only the view
- * is the 2D wall's own frames; around it hangs the same wall with larger
- * frames, so there are far fewer to build and load as the walk passes.
+ * before giving up on the new gallery. On a switch (`walk`), the frames in
+ * the view stand off the wall; the rest of the wall (`far`) is painted flat.
  */
 function wallOf(source: IntroWallSource, ahead: SwitchDirection | null = null, walk = ahead !== null): WalkWall {
   const T = INTRO_TUNING;
@@ -58,16 +57,24 @@ function wallOf(source: IntroWallSource, ahead: SwitchDirection | null = null, w
       h: (rect.height * zoom) / 2,
     };
   };
-  const near = introSprites(source, region).filter((sprite) => {
+  const own = introSprites(source, region);
+  const inView = (sprite: IntroSprite) => {
     const at = offset(sprite, source.zoom);
     return at.x <= halfX && at.y <= halfY;
-  });
+  };
+  const near = own.filter(inView);
+  // At its own size the rest of the wall carries straight on from the view.
+  // Magnified (about the view's middle), only frames clear of the view hang:
+  // the nearer ones are larger copies of the view's own.
   const farZoom = source.zoom * T.switchFarScale;
-  const far = introSprites(source, region, T.switchFarScale).filter((sprite) => {
-    const at = offset(sprite, farZoom);
-    return at.x - at.w > halfX || at.y - at.h > halfY;
-  });
-  return { sprites: [...near, ...far], zoom: source.zoom };
+  const far =
+    T.switchFarScale === 1
+      ? own.filter((sprite) => !inView(sprite))
+      : introSprites(source, region, T.switchFarScale).filter((sprite) => {
+          const at = offset(sprite, farZoom);
+          return at.x - at.w > halfX || at.y - at.h > halfY;
+        });
+  return { sprites: [...near, ...far.map((sprite) => ({ ...sprite, far: true }))], zoom: source.zoom };
 }
 
 /**
@@ -141,6 +148,7 @@ export function WallWalkthrough({
   spacing,
   onReady,
   onLifted,
+  onMoving,
   onCommitted,
   onDone,
 }: {
@@ -152,15 +160,19 @@ export function WallWalkthrough({
   onReady: () => void;
   /** Lifted off the wall: a switch's new albums can load underneath. */
   onLifted: () => void;
+  /** A switch has everything it will show and starts to move. */
+  onMoving?: () => void;
   /** A switch's new albums are placed: it walks to them now, whatever is picked next. */
   onCommitted?: () => void;
   onDone: () => void;
 }): JSX.Element {
   const stageRef = useRef<HTMLDivElement>(null);
   const sceneRef = useRef<WallWalkScene | null>(null);
-  const callbacks = useRef({ getSource, onReady, onLifted, onCommitted, onDone });
-  callbacks.current = { getSource, onReady, onLifted, onCommitted, onDone };
+  const callbacks = useRef({ getSource, onReady, onLifted, onMoving, onCommitted, onDone });
+  callbacks.current = { getSource, onReady, onLifted, onMoving, onCommitted, onDone };
   const [phase, setPhase] = useState<'waiting' | 'loading' | 'walking'>('waiting');
+  /** A switch has everything it will show and is moving (it stands still until then). */
+  const [moving, setMoving] = useState(false);
   /** Puts the 2D wall's zoom back after a switch's step back (when lifted off it, skipped or gone). */
   const restoreZoomRef = useRef<() => void>(() => undefined);
 
@@ -187,7 +199,9 @@ export function WallWalkthrough({
       if (cancelled || !stageRef.current) return;
       setPhase('loading');
       const from = wallOf(source, request.kind === 'switch' ? request.direction : null);
-      if (request.kind === 'switch' && source.zoomAtCenter && source.panBy) {
+      // Standing still until everything is in (switchHoldSeconds), a switch
+      // starts from the view itself: the 2D wall doesn't step back first.
+      if (request.kind === 'switch' && INTRO_TUNING.switchHoldSeconds <= 0 && source.zoomAtCenter && source.panBy) {
         const metersPerPx = INTRO_TUNING.endViewHeightMeters / source.viewport.height;
         const walk = new SwitchWalk(request.direction, source.viewport.width * metersPerPx, INTRO_TUNING);
         const end = endDistance(INTRO_TUNING);
@@ -265,6 +279,10 @@ export function WallWalkthrough({
           },
           // Lifted (or skipped) without that: now.
           onLifted: cover,
+          onMoving: () => {
+            setMoving(true);
+            callbacks.current.onMoving?.();
+          },
           onDone: () => callbacks.current.onDone(),
         });
       });
@@ -322,6 +340,7 @@ export function WallWalkthrough({
         data-intro-phase={phase}
         data-walk-kind={request.kind}
         data-walk-direction={request.kind === 'switch' ? request.direction : undefined}
+        data-walk-moving={request.kind === 'switch' ? String(moving) : undefined}
       />
       {spacing !== 'none' && (
         <div className="wall-sunlight wall-walk__light" aria-hidden="true">

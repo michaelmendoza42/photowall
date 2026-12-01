@@ -314,6 +314,14 @@ export function WallShell({ pinEntryRoute, shareId }: WallShellProps): JSX.Eleme
           featuredFrames={display.featuredFrames}
         />
       )}
+      {walkthroughs.walkLoading && (
+        <div className="wall-pick-loading" role="status" data-testid="wall-pick-loading">
+          <span className="wall-pick-loading__note">
+            <span className="wall-pick-loading__spinner" aria-hidden="true" />
+            Loading…
+          </span>
+        </div>
+      )}
       {walkthroughs.walk && (
         <WallWalkthrough
           key={walkthroughs.walk.id}

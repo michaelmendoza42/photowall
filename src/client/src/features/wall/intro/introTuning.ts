@@ -60,11 +60,13 @@ export const INTRO_TUNING = {
    */
   switchNearScreens: { across: 1.1, high: 1.1 },
   /**
-   * ...and the rest of the wall magnified this much: fewer frames to load, and
-   * a wall that fills the hall up to the cornice. Much more and its frames
-   * outgrow the featured photo, so the views look like miniatures.
+   * ...and the rest of the wall this much larger. At 1 it's the wall at its
+   * own size, carrying straight on from the view. Larger means fewer frames
+   * to load and a wall that fills more of the hall, but a magnified wall
+   * can't meet the view: its frames next to the view are larger copies of
+   * the view's own and are left off, which leaves bare wall round the view.
    */
-  switchFarScale: 2,
+  switchFarScale: 1,
   /** Walking pace along the wall, in view widths a second. */
   switchWalkScreensPerSecond: 1.7,
   /** Seconds to get up to walking pace from the start. */
@@ -97,6 +99,13 @@ export const INTRO_TUNING = {
   switchColumnScreens: 1.5,
   /** The least distance between two galleries' views along the wall, in meters, so the walk isn't a shuffle. */
   switchMinSideMeters: 5,
+  /**
+   * A switch stands still on its first frame (which is the 2D wall) until
+   * everything it will show is in: the old gallery's photos, the new albums
+   * hung past the column, and theirs. Then nothing arrives while it walks.
+   * For at most this many seconds; after that it walks anyway.
+   */
+  switchHoldSeconds: 6,
   /** Longest to wait for the photos in view to load before starting anyway, in seconds. */
   maxWaitSeconds: 1.5,
   /**

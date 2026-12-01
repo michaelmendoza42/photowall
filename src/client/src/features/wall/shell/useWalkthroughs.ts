@@ -69,11 +69,17 @@ export function useWalkthroughs(input: {
   pendingFilters: ActiveFilters | null;
   /** A switch is walking to its albums: the picker waits until it arrives. */
   walkLocked: boolean;
+  /**
+   * A switch is standing on its first frame while the albums picked lay
+   * out and both walls' photos come in: a small "Loading…" shows over it.
+   */
+  walkLoading: boolean;
   onFiltersChange: (next: ActiveFilters) => void;
   replayIntro: () => void;
   walkHandlers: {
     onReady: () => void;
     onLifted: () => void;
+    onMoving: () => void;
     onCommitted: () => void;
     onDone: () => void;
   };
@@ -98,6 +104,8 @@ export function useWalkthroughs(input: {
   const pendingFiltersRef = useRef<ActiveFilters | null>(null);
   const [pendingFilters, setPendingFilters] = useState<ActiveFilters | null>(null);
   const [walkLocked, setWalkLocked] = useState(false);
+  // The walk in hand has started to move (a switch stands still until its photos are in).
+  const [walkMoving, setWalkMoving] = useState(false);
 
   const finishWalk = useCallback(() => {
     if (walk?.kind === 'intro') {
@@ -151,6 +159,7 @@ export function useWalkthroughs(input: {
       if (changed && showing && walk === null && walkthroughsEnabled()) {
         pendingFiltersRef.current = next;
         setPendingFilters(next);
+        setWalkMoving(false);
         setWalk({
           id: ++walkIdRef.current,
           kind: 'switch',
@@ -182,11 +191,13 @@ export function useWalkthroughs(input: {
     walkHidesWall,
     pendingFilters,
     walkLocked,
+    walkLoading: walk?.kind === 'switch' && !walkMoving,
     onFiltersChange,
     replayIntro,
     walkHandlers: {
       onReady: () => setWalkHidesWall(true),
       onLifted: applyPendingFilters,
+      onMoving: () => setWalkMoving(true),
       onCommitted: () => setWalkLocked(true),
       onDone: finishWalk,
     },

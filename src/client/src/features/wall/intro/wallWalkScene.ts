@@ -63,6 +63,8 @@ const MAX_CONCURRENT_LOADS = 48;
 const RESORT_MS = 250;
 /** Photos put on the wall per frame once the walk is going: uploading many at once stalls a frame. */
 const UPLOADS_PER_FRAME = 16;
+/** ...and while a walk stands still waiting for them. */
+const HELD_UPLOADS_PER_FRAME = 32;
 /** Direction toward the sun: high, from the upper left and in front, like the 2D wall's window light. */
 const SUN_DIRECTION = new THREE.Vector3(-0.45, 0.8, 0.4).normalize();
 /** The vault: flat glass planes (half a decagon) and diamond panes across each. */
@@ -143,6 +145,8 @@ export interface WallWalkSceneOptions {
   onReady?: () => void;
   /** Lifted off the 2D wall: a switch can start loading the new gallery underneath. */
   onLifted?: () => void;
+  /** A switch has everything it will show and starts to move (see `switchHoldSeconds`). */
+  onMoving?: () => void;
   /** The last, flat frame is on screen: the 2D wall can take over. */
   onDone: () => void;
   /** Only build it, to compile it ahead of time (see `prewarm`). */
@@ -327,6 +331,15 @@ const MAX_SEEN_ANGLE = (80 * Math.PI) / 180;
  * aren't drawn: that far along they're a sliver of the screen.
  */
 const MAX_DRAWN_ANGLE = (80 * Math.PI) / 180;
+/** A walk between galleries starts once the photos within this many screens of its view are in. */
+const FIRST_VIEW_SCREENS = 1.6;
+/**
+ * Far frames within this many screens of a view's middle are seen from
+ * close by, as the 3D takes over and as it arrives: they get their shadows
+ * and, where they're large, their sharper image. Beyond, a frame is its
+ * small image and no shadow: half the work to put on the wall.
+ */
+const FAR_CLOSE_SCREENS = 2;
 /** How far past the edge of the view the old gallery is hung, in view widths. */
 const SEEN_MARGIN_SCREENS = 0.5;
 
@@ -488,6 +501,14 @@ export class WallWalkScene {
   private scriptSeconds = 0;
   private lastFrame: number | null = null;
   private lifted = false;
+  /**
+   * A switch standing still on its first frame until what it will show is
+   * in (see `switchHoldSeconds`): time doesn't pass, and photos go on the
+   * walls as fast as they come.
+   */
+  private holding = false;
+  /** Once the old gallery's photos hung at the start are all in (or failed). */
+  private sourceIn: Promise<void> = Promise.resolve();
   private done = false;
   private disposed = false;
 
@@ -555,7 +576,9 @@ export class WallWalkScene {
       const hung = this.hangAhead();
       const view = this.inView(hung, 0);
       void this.loadPhotos(hung, false, 0, new Set(view));
-      first = this.whenLoaded(view);
+      // The 3D takes over a step back from the view, so the wall just round it is in before it starts.
+      first = this.whenLoaded(this.inView(hung, 0, FIRST_VIEW_SCREENS));
+      this.sourceIn = this.whenLoaded(hung);
     } else {
       const wall = this.buildWall(options.from, new THREE.Group());
       this.walls.push(wall);
@@ -677,8 +700,19 @@ export class WallWalkScene {
       up = true;
       this.putUpColumn();
     };
-    void this.whenLoaded(view).then(putUp);
-    window.setTimeout(putUp, tuning.maxWaitSeconds * 1000);
+    // Standing still until it's all in: the column goes up, out of sight,
+    // once every photo of the new gallery is on its wall, and the walk
+    // starts for it then. Already walking, once the view's are.
+    void this.whenLoaded(this.holding ? this.destination.photos : view).then(putUp);
+    window.setTimeout(putUp, (this.holding ? tuning.switchHoldSeconds : tuning.maxWaitSeconds) * 1000);
+  }
+
+  /** Everything a switch will show is in (or the wait is up): it starts to move. */
+  private release(): void {
+    if (!this.holding || this.done || this.disposed) return;
+    this.holding = false;
+    this.lastFrame = performance.now();
+    this.options.onMoving?.();
   }
 
   /** How far the new gallery's view is past the column (meters). */
@@ -703,14 +737,15 @@ export class WallWalkScene {
     destination.group.position.x += sign * (column - this.provisionalColumn);
     destination.group.visible = true;
     this.walk!.arrive(this.scriptSeconds, column + this.columnToView);
+    void this.sourceIn.then(() => this.release());
     this.applyPose(this.poseAt(this.scriptSeconds));
   }
 
   /** The photos (of a wall whose view's middle is `centerX` meters along) on screen at the start or end of the walk. */
-  private inView(photos: readonly Hung[], centerX: number): Hung[] {
+  private inView(photos: readonly Hung[], centerX: number, screens = 1): Hung[] {
     const { viewport } = this.options;
-    const halfWidth = (viewport.width * this.metersPerPx) / 2;
-    const halfHeight = (viewport.height * this.metersPerPx) / 2;
+    const halfWidth = (screens * viewport.width * this.metersPerPx) / 2;
+    const halfHeight = (screens * viewport.height * this.metersPerPx) / 2;
     return photos.filter(
       (photo) =>
         Math.abs(alongHall(photo) - centerX) < halfWidth + photo.width / 2 &&
@@ -939,8 +974,8 @@ export class WallWalkScene {
       let low = Infinity;
       let high = -Infinity;
       for (const sprite of wall.sprites) {
-        if (!sprite.zoom) continue;
-        const outline = this.place(sprite.frame ?? sprite, sprite.zoom);
+        if (!sprite.far) continue;
+        const outline = this.place(sprite.frame ?? sprite, sprite.zoom ?? wall.zoom);
         if (outline.y + outline.height / 2 > parts.cornice) continue;
         low = Math.min(low, outline.y - outline.height / 2);
         high = Math.max(high, outline.y + outline.height / 2);
@@ -1071,7 +1106,7 @@ export class WallWalkScene {
       ...rect,
       outline,
       depth,
-      near: !sprite.zoom,
+      near: !sprite.far,
       // The 2D wall's draw order: each tile's shadows, then its frame, then its photo.
       zIndex: sprite.zOrder ?? index,
       sides: -1,
@@ -1227,6 +1262,14 @@ export class WallWalkScene {
     mesh.scale.set(photo.width, photo.height, 1);
     mesh.renderOrder = zIndex;
     objects.push(mesh);
+    // A far frame close to the view has its shadows painted with it, into the same picture.
+    const cast = photo.near || !this.closeBy(photo) ? [] : this.shadowShapes(wall, sprite, zoom);
+    cast.forEach((layer, layerIndex) => {
+      const shadow = new THREE.Mesh(layer.geometry, this.shadowPaint(wall, layer.alpha));
+      shadow.position.set(layer.x, layer.y, 0);
+      shadow.renderOrder = zIndex - 0.9 + layerIndex * 0.1;
+      objects.push(shadow);
+    });
     const picture = photo.near
       ? pictures.view
       : Math.abs(photo.x) < FAR_SHARP_SCREENS * this.viewWidth
@@ -1237,6 +1280,7 @@ export class WallWalkScene {
       ...this.paintJob(objects),
       done: () => {
         face?.dispose();
+        for (const layer of cast) layer.geometry.dispose();
         texture.dispose();
         bitmap.close();
         paintMaterials.push(material);
@@ -1247,13 +1291,7 @@ export class WallWalkScene {
     const layers = this.shadowShapes(wall, sprite, zoom);
     if (layers.length > 0) {
       const shadows = layers.map((layer, layerIndex) => {
-        const key = `${wall.shadowTexture.id}:${layer.alpha}`;
-        let shade = this.paintShadowMaterials.get(key);
-        if (!shade) {
-          shade = this.paintShadowMaterial(wall.shadowTexture, layer.alpha);
-          this.paintShadowMaterials.set(key, shade);
-        }
-        const shadow = new THREE.Mesh(layer.geometry, shade);
+        const shadow = new THREE.Mesh(layer.geometry, this.shadowPaint(wall, layer.alpha));
         shadow.position.set(layer.x, layer.y, 0);
         shadow.renderOrder = zIndex - 0.9 + layerIndex * 0.1;
         return shadow;
@@ -1276,6 +1314,15 @@ export class WallWalkScene {
       }
       positions.needsUpdate = true;
     }
+  }
+
+  /** Whether a far frame is close enough to its wall's view to be seen from close by (see FAR_CLOSE_SCREENS). */
+  private closeBy(photo: Hung): boolean {
+    const { viewport } = this.options;
+    return (
+      Math.abs(photo.x) < (FAR_CLOSE_SCREENS / 2) * this.viewWidth &&
+      Math.abs(photo.y) < (FAR_CLOSE_SCREENS / 2) * viewport.height * this.metersPerPx
+    );
   }
 
   /** Meshes to paint, placed, and the rectangle (meters on their wall) they cover between them. */
@@ -1309,6 +1356,17 @@ export class WallWalkScene {
     }));
     this.disposables.push(material);
     return material;
+  }
+
+  /** A wall's material for painting shadow layers of strength `alpha` (one for each strength). */
+  private shadowPaint(wall: WallParts, alpha: number): THREE.MeshBasicMaterial {
+    const key = `${wall.shadowTexture.id}:${alpha}`;
+    let shade = this.paintShadowMaterials.get(key);
+    if (!shade) {
+      shade = this.paintShadowMaterial(wall.shadowTexture, alpha);
+      this.paintShadowMaterials.set(key, shade);
+    }
+    return shade;
   }
 
   /** What a shadow layer of strength `alpha` is painted with, as the 2D wall draws it. */
@@ -1530,7 +1588,7 @@ export class WallWalkScene {
         const share = Math.abs(photo.x) < FAR_SHARP_SCREENS * this.viewWidth ? 1 : FAR_COARSE_SHARE;
         const painted = (Math.max(photo.width, photo.height) / this.metersPerPx) * share;
         const small = MEDIA_VARIANT_SPECS.mini.longEdge * FAR_PREVIEW_STRETCH;
-        return { photo, src: painted > small ? sharp : preview, then: null, urgent: first };
+        return { photo, src: painted > small && this.closeBy(photo) ? sharp : preview, then: null, urgent: first };
       }
       return sharpNow.has(photo) || preview === sharp
         ? { photo, src: sharp, then: null, urgent: first }
@@ -1595,7 +1653,7 @@ export class WallWalkScene {
   private async loadPhoto(photo: Hung, src: string): Promise<boolean> {
     const bitmap = await decodedPhoto(src, this.abort.signal);
     if (!bitmap) return false;
-    // Once walking, a few a frame (see tick); before, straight on.
+    // Once the 3D is up, a few a frame (see tick); before, straight on.
     if (this.lastFrame !== null && !this.done) await new Promise<void>((resolve) => this.uploadTurns.push(resolve));
     if (this.disposed) {
       bitmap.close();
@@ -1629,15 +1687,31 @@ export class WallWalkScene {
       this.scriptSeconds = Math.min(this.options.handoffSeconds?.() ?? 0, this.options.tuning.switchFlatLeadSeconds);
       this.walk.liftFrom(this.scriptSeconds);
       this.applyPose(this.poseAt(this.scriptSeconds));
+      // From the view itself (no step back yet), it stands still until all it will show is in.
+      if (this.scriptSeconds === 0 && this.options.tuning.switchHoldSeconds > 0) {
+        this.holding = true;
+        window.setTimeout(() => this.release(), this.options.tuning.switchHoldSeconds * 1000);
+      }
     }
     this.paintWalls();
     this.renderer.render(this.scene, this.camera);
     this.options.onReady?.();
+    if (!this.holding) this.options.onMoving?.();
     this.renderer.setAnimationLoop(this.tick);
   }
 
   private readonly tick = (): void => {
     if (this.lastFrame === null || this.done) return;
+    if (this.holding) {
+      // Standing still: only what has come in changes. More photos a frame
+      // than while walking, but not all at once: the page is putting the
+      // new albums' 2D wall up meanwhile, and long frames hold that up.
+      for (const turn of this.uploadTurns.splice(0, HELD_UPLOADS_PER_FRAME)) turn();
+      this.paintWalls();
+      this.applyPose(this.poseAt(this.scriptSeconds));
+      this.renderer.render(this.scene, this.camera);
+      return;
+    }
     const now = performance.now();
     // Capped, so a stall (a busy main thread while the new gallery lays
     // out) slows the walk rather than jumping it.
