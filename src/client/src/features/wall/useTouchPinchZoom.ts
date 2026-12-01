@@ -10,6 +10,8 @@ export function useTouchPinchZoom(
 	 */
 	applyZoom: (zoom: number, before: ScreenPoint, after: ScreenPoint) => void,
 	onPinchStart?: () => void,
+	/** The furthest out the wall zooms (the usual floor when left out). */
+	minZoomRef?: MutableRefObject<number>,
 ): void {
 	useEffect(() => {
 		const element = containerRef.current;
@@ -45,6 +47,7 @@ export function useTouchPinchZoom(
 				const nextZoom = pinchZoom(
 					zoomRef.current,
 					nextDistance / previousDistance,
+					minZoomRef?.current,
 				);
 				applyZoom(nextZoom, previousMidpoint, nextMidpoint);
 			}

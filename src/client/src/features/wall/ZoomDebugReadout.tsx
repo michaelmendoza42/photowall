@@ -1,7 +1,7 @@
 import { MAX_WALL_ZOOM, MIN_WALL_ZOOM } from "../../lib/zoomInput.js";
 
 // Temporary: shows the live wall zoom while Michael picks the zoom limits.
-export function ZoomDebugReadout(props: { zoom: number }): JSX.Element {
+export function ZoomDebugReadout(props: { zoom: number; minZoom?: number }): JSX.Element {
 	return (
 		<div
 			aria-hidden="true"
@@ -20,7 +20,7 @@ export function ZoomDebugReadout(props: { zoom: number }): JSX.Element {
 		>
 			zoom {props.zoom.toFixed(2)}×
 			<br />
-			range {MIN_WALL_ZOOM}–{MAX_WALL_ZOOM}
+			range {Number((props.minZoom ?? MIN_WALL_ZOOM).toFixed(2))}–{MAX_WALL_ZOOM}
 		</div>
 	);
 }

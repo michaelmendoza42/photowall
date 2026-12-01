@@ -1,13 +1,20 @@
 // Zoom input math shared by the single-stream and grouped wall views.
 
 /**
- * The furthest out the wall zooms: where it opens. Further out drew too
- * many photos at once for pinch zoom to stay smooth (Michael, 2026-11-22).
+ * The furthest out the wall usually zooms. Further out drew too many
+ * photos at once for pinch zoom to stay smooth (Michael, 2026-11-22). A
+ * wall that opens further out than this, to show its featured photo
+ * whole, zooms out as far as it opens (see `zoomFloor`).
  */
 export const MIN_WALL_ZOOM = 0.6;
 export const MAX_WALL_ZOOM = 1;
-/** The zoom a wall opens at. */
+/** The zoom a wall without a featured photo opens at. */
 export const DEFAULT_WALL_ZOOM = 0.6;
+
+/** The furthest out a wall that opens at `openingZoom` zooms. */
+export function zoomFloor(openingZoom: number): number {
+  return Math.min(MIN_WALL_ZOOM, openingZoom);
+}
 
 /**
  * Trackpad pinch arrives as ctrl/⌘ + wheel. Browsers report a pinch that
@@ -29,23 +36,24 @@ export const MAX_WHEEL_ZOOM_STEP = 1.25;
  */
 export const PINCH_ZOOM_EXPONENT = 1.75;
 
-export function clampZoom(zoom: number): number {
-  return Math.min(MAX_WALL_ZOOM, Math.max(MIN_WALL_ZOOM, zoom));
+/** `zoom` kept within the wall's range: from `floor` (see `zoomFloor`) to the closest it zooms in. */
+export function clampZoom(zoom: number, floor = MIN_WALL_ZOOM): number {
+  return Math.min(MAX_WALL_ZOOM, Math.max(floor, zoom));
 }
 
-export function wheelZoom(currentZoom: number, deltaY: number): number {
+export function wheelZoom(currentZoom: number, deltaY: number, floor = MIN_WALL_ZOOM): number {
   const factor = Math.exp(-deltaY * WHEEL_ZOOM_SENSITIVITY);
   const capped = Math.min(MAX_WHEEL_ZOOM_STEP, Math.max(1 / MAX_WHEEL_ZOOM_STEP, factor));
-  return clampZoom(currentZoom * capped);
+  return clampZoom(currentZoom * capped, floor);
 }
 
-export function pinchZoom(currentZoom: number, distanceRatio: number): number {
+export function pinchZoom(currentZoom: number, distanceRatio: number, floor = MIN_WALL_ZOOM): number {
   if (!(distanceRatio > 0)) return currentZoom;
-  return clampZoom(currentZoom * distanceRatio ** PINCH_ZOOM_EXPONENT);
+  return clampZoom(currentZoom * distanceRatio ** PINCH_ZOOM_EXPONENT, floor);
 }
 
-export function stepZoom(currentZoom: number, factor: number): number {
-  return clampZoom(currentZoom * factor);
+export function stepZoom(currentZoom: number, factor: number, floor = MIN_WALL_ZOOM): number {
+  return clampZoom(currentZoom * factor, floor);
 }
 
 export interface ScreenPoint {

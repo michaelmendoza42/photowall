@@ -78,7 +78,8 @@ export function WallShell({ pinEntryRoute, shareId }: WallShellProps): JSX.Eleme
   const treeFacets = guestView ? curatorFacetsQuery.data : facetsQuery.data;
   const [filters, setFilters] = useWallFilters(treeFacets?.folders);
   const curatorControls = useCuratorControls({ isCurator, setControlsError, setToast });
-  // Where switching albums walks to them, the wall stays up while they load.
+  // Walking between albums is behind a feature flag (see useWalkthroughs);
+  // where it's on, the wall stays up while the new albums load.
   const [walksOn] = useState(walkthroughsEnabled);
 
   const { photosQuery, pages, photos, firstPage, selectionKey, onLoadMore } = useWallPhotos({

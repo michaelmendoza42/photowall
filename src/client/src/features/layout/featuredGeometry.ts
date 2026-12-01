@@ -5,8 +5,13 @@
 
 /** Share of the tile's shorter side each side of the frame takes. */
 export const FEATURED_FRAME_BAND_RATIO = 0.09;
-/** Share of the viewport (each way) a hero tile fills at the default zoom. */
-export const FEATURED_VIEWPORT_SHARE = 0.9;
+/**
+ * How much of the window the featured photo fills as its wall opens (see
+ * `featuredOpeningZoom`): this share of the window's width and height...
+ */
+export const FEATURED_VIEWPORT_SHARE = 0.75;
+/** ...or this, when the photo and the window are turned opposite ways. */
+export const FEATURED_VIEWPORT_SHARE_ACROSS = 0.9;
 
 export interface Rect {
   x: number;
@@ -61,6 +66,28 @@ export function featuredCellSize(
   if (framed || gap <= 0) return featuredTileSize(photo, box, framed);
   const bare = featuredTileSize(photo, { width: box.width - gap, height: box.height - gap }, false);
   return { width: bare.width + gap, height: bare.height + gap };
+}
+
+/**
+ * The zoom at which a featured photo's tile (`tile`, in the wall's units at
+ * zoom 1) fills its share of the window: three quarters of it, or nine
+ * tenths when one is portrait and the other landscape, where the photo
+ * runs out of room one way long before the other (Michael, 2026-11-30: "I
+ * think 75% fill. but we can flex if the screen is portrait or landscape. a
+ * portrait photo on a landscape screen should take 90% height and vice
+ * versa"). The fill only picks the zoom a wall opens at; it never sizes
+ * the wall (Michael, same day: "that was meant to set a default zoom, not
+ * necessarily anchor the size of everything else").
+ */
+export function featuredOpeningZoom(
+  tile: { width: number; height: number },
+  viewport: { width: number; height: number },
+): number {
+  const across =
+    (tile.height > tile.width && viewport.width > viewport.height) ||
+    (tile.width > tile.height && viewport.height > viewport.width);
+  const share = across ? FEATURED_VIEWPORT_SHARE_ACROSS : FEATURED_VIEWPORT_SHARE;
+  return Math.min((share * viewport.width) / tile.width, (share * viewport.height) / tile.height);
 }
 
 /** Where the photo sits inside a hero tile: inside the frame, uncropped, centered. */
