@@ -59,8 +59,12 @@ export const INTRO_TUNING = {
    * and ends on (this many screens across and high)...
    */
   switchNearScreens: { across: 1.1, high: 1.1 },
-  /** ...and the rest of the wall magnified this much, fewer frames to build and load. */
-  switchFarScale: 3.2,
+  /**
+   * ...and the rest of the wall magnified this much: fewer frames to load, and
+   * a wall that fills the hall up to the cornice. Much more and its frames
+   * outgrow the featured photo, so the views look like miniatures.
+   */
+  switchFarScale: 2,
   /** Walking pace along the wall, in view widths a second. */
   switchWalkScreensPerSecond: 1.7,
   /** Seconds to get up to walking pace from the start. */
