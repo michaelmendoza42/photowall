@@ -326,7 +326,7 @@ The contextual directional label that appears only on navigational intent in gro
 - **Notes:** signpost labels stay hidden by default, remain suppressed while the focused-photo modal is open, use the motion itself as the destination cue after click/tap glide, and omit the album that already dominates most of the current viewport so the user is not told to navigate toward what they are clearly already viewing
 
 ### Featured photo (hero tile)
-The one photo per album (folder) the curator makes its centerpiece; the wall draws it as a hero tile, uncropped in a picture frame and filling 90% of the screen at the default zoom, at the center of the album's part of the wall.
+The one photo per album (folder) the curator makes its centerpiece; the wall draws it as a hero tile, uncropped in a picture frame, three times the size of a favorite at its widest, at the center of the album's part of the wall. Its wall opens zoomed so it fills three quarters of the screen (nine tenths the short way when it and the screen are turned opposite ways).
 
 - **Lives in:** `docs/product/photo-wall-experience.md`
 - **Why it exists:** lets the curator lead each album with its best photo instead of a uniform mosaic
@@ -336,9 +336,9 @@ The one photo per album (folder) the curator makes its centerpiece; the wall dra
 - **Notes:** at most one per folder (featuring another asks before replacing it); never cropped; framed in a chosen frame or Random (new each page load); always screen-sharp, even on the zoomed-out overview; none for Favorites; a private one is not shown to guests
 
 ### Reference window
-The window size (1440×900) every wall is laid out for, whatever the real window. The real window only sets the wall's fitted scale: the featured photo fills 90% of its width or height at the default zoom, and zoom is relative to that. Featured photos are laid out in a square box, so a portrait one hangs as large as a landscape one.
+The window size (1440×900) every wall is laid out for, whatever the real window. The real window only sets the wall's scale (by its width, the same for every wall; zoom is relative to that) and the zoom a wall with a featured photo opens at. Featured photos are laid out in a square box sized against the montage, so a portrait one hangs as large as a landscape one.
 
-- **Lives in:** `docs/product/photo-wall-experience.md` (Rules); `REFERENCE_VIEWPORT` in `src/client/src/features/wall/worldWidth.ts`, the fit in `useRadialWallLayout.ts` (`fitScale`, `scaleWallLayout`)
+- **Lives in:** `docs/product/photo-wall-experience.md` (Rules); `REFERENCE_VIEWPORT` in `src/client/src/features/wall/worldWidth.ts`, the scale and opening zoom in `useRadialWallLayout.ts` (`fitScale`, `scaleWallLayout`, `openingZoom`)
 - **Why it exists:** photos keep their sizes relative to each other on every screen, and resizing never re-packs the wall
 - **Used by:** both wall views, through `useRadialWallLayout`
 - **Change risk:** medium — changing it changes every wall's layout (column width, featured box, the size cap)

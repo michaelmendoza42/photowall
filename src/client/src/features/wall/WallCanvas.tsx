@@ -20,7 +20,7 @@ import {
 } from "./appearanceTracking.js";
 import type { GroupedWallFoundation } from "../layout/groupedWall.js";
 import { useWallFocusNavigator } from "./useWallFocusNavigator.js";
-import { useCenterCameraOnLayout, useTileFrames, useRadialWallLayout } from "./useRadialWallLayout.js";
+import { openingZoom, useCenterCameraOnLayout, useTileFrames, useRadialWallLayout } from "./useRadialWallLayout.js";
 import { useOverviewPrefetch } from "./useOverviewPrefetch.js";
 import { useCameraGlide } from "../../lib/useCameraGlide.js";
 import type { WallFocusNavigator } from "./focusNavigation.js";
@@ -40,7 +40,9 @@ import { ZoomDebugReadout } from "./ZoomDebugReadout.js";
 import { useTouchPinchZoom } from "./useTouchPinchZoom.js";
 import {
 	DEFAULT_WALL_ZOOM,
+	MIN_WALL_ZOOM,
 	stepZoom,
+	zoomFloor,
 	wheelZoom,
 	zoomAnchorDelta,
 	type ScreenPoint,
@@ -286,12 +288,15 @@ export function WallCanvas(props: WallCanvasProps): JSX.Element {
 	const [zoom, setZoom] = useState(DEFAULT_WALL_ZOOM);
 	const [signpostsVisible, setSignpostsVisible] = useState(false);
 
-	// The live zoom. applyZoom, the only writer, updates it with the state,
-	// so handlers see each step at once. Never copy the state back into it:
+	// The live zoom. Its writers (applyZoom, and a selection opening at its
+	// own zoom) update it with the state, so handlers see each step at once.
+	// Never copy the state back into it:
 	// a render that lands after a newer step would restore an older zoom,
 	// and the next step would apply its pivot a second time (the wall
 	// jumped mid-zoom when wheel events came faster than renders).
 	const zoomRef = useRef(zoom);
+	/** The furthest out this wall zooms (see `zoomFloor`). */
+	const minZoomRef = useRef(MIN_WALL_ZOOM);
 
 	const hoverPreviewRef = useRef<HoverPreviewState | null>(null);
 	hoverPreviewRef.current = hoverPreview;
@@ -384,6 +389,7 @@ export function WallCanvas(props: WallCanvasProps): JSX.Element {
 		zoomRef,
 		applyZoom,
 		handlePinchStart,
+		minZoomRef,
 	);
 
 	const dragStateChangeRef = useRef(onDragStateChange);
@@ -482,7 +488,16 @@ export function WallCanvas(props: WallCanvasProps): JSX.Element {
 		zoomRef,
 		publishCamera,
 		flushCamera,
+		viewport: viewportSize,
+		setZoom,
 	});
+	// A wall that opens further out than the usual floor (to show its
+	// featured photo whole) zooms out as far as it opens.
+	const minZoom = useMemo(
+		() => zoomFloor(openingZoom(packed, viewportSize)),
+		[packed, viewportSize],
+	);
+	minZoomRef.current = minZoom;
 
 	useWallFocusNavigator({
 		navigatorRef: focusNavigatorRef,
@@ -787,7 +802,7 @@ export function WallCanvas(props: WallCanvasProps): JSX.Element {
 
 			if (event.ctrlKey || event.metaKey) {
 				const rect = el.getBoundingClientRect();
-				applyZoom(wheelZoom(zoomRef.current, event.deltaY), {
+				applyZoom(wheelZoom(zoomRef.current, event.deltaY, minZoomRef.current), {
 					x: event.clientX - rect.left,
 					y: event.clientY - rect.top,
 				});
@@ -822,7 +837,7 @@ export function WallCanvas(props: WallCanvasProps): JSX.Element {
 	const changeZoom = useCallback(
 		(factor: number) => {
 			const rect = containerRef.current?.getBoundingClientRect();
-			applyZoom(stepZoom(zoomRef.current, factor), {
+			applyZoom(stepZoom(zoomRef.current, factor, minZoomRef.current), {
 				x: (rect?.width ?? 0) / 2,
 				y: (rect?.height ?? 0) / 2,
 			});
@@ -1283,7 +1298,7 @@ export function WallCanvas(props: WallCanvasProps): JSX.Element {
 				onZoomOut={() => changeZoom(1 / 1.25)}
 				onZoomIn={() => changeZoom(1.25)}
 			/>
-			<ZoomDebugReadout zoom={zoom} />
+			<ZoomDebugReadout zoom={zoom} minZoom={minZoom} />
 
 			{/*
         Interaction bridge: Pixi owns the visible wall, while a

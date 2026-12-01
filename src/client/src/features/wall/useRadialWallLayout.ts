@@ -8,22 +8,22 @@ import {
 } from './focusNavigation.js';
 import type { GroupedWallFoundation } from '../layout/groupedWall.js';
 import type { FrameMat, FrameStyle, RandomFramePool, WallSpacing } from '../../../../shared/api/curation.js';
-import { FEATURED_VIEWPORT_SHARE } from '../layout/featuredGeometry.js';
+import { featuredOpeningZoom } from '../layout/featuredGeometry.js';
 import { resolvePhotoFrame } from '../layout/featuredFrames.js';
 import type { RadialWallLayout } from '../layout/radialWall.js';
 import { computeWorldWidth, REFERENCE_VIEWPORT, REFERENCE_WORLD_WIDTH } from '../layout/worldWidth.js';
-import { buildWallLayout, type WallLayout } from '../layout/wallLayout.js';
+import { buildWallLayout, featuredBoxSide, type WallLayout } from '../layout/wallLayout.js';
+import { DEFAULT_WALL_ZOOM, MAX_WALL_ZOOM } from '../../lib/zoomInput.js';
 
 /**
  * The box featured photos are laid out to fill: square, so a portrait
- * featured photo hangs as large as the same photo turned landscape, and
- * every other photo's size cap (relative to it) doesn't depend on which
- * way it faces. Its side is a 3:2 landscape's long side when it fills 90%
- * of the reference window's height; the window it's shown in only sets
- * the scale (see `fitScale`).
+ * featured photo hangs as large as the same photo turned landscape. Its
+ * size is set against the montage's (see `featuredBoxSide`), never by a
+ * window: the window a wall is shown in sets its scale (`fitScale`) and
+ * the zoom it opens at (`openingZoom`).
  */
-const FEATURED_LONG_SIDE = REFERENCE_VIEWPORT.height * FEATURED_VIEWPORT_SHARE * 1.5;
-export const REFERENCE_FEATURED_BOX = { width: FEATURED_LONG_SIDE, height: FEATURED_LONG_SIDE };
+const FEATURED_BOX_SIDE = featuredBoxSide(REFERENCE_WORLD_WIDTH);
+export const REFERENCE_FEATURED_BOX = { width: FEATURED_BOX_SIDE, height: FEATURED_BOX_SIDE };
 /** Scales are rounded to this, so a window resized by a pixel doesn't re-scale the wall. */
 const SCALE_STEP = 0.001;
 
@@ -33,15 +33,16 @@ const SCALE_STEP = 0.001;
  *
  * It's laid out for the reference window, never the real one, so photos
  * keep their sizes relative to each other on every screen; then it's
- * scaled to fit the real window (see `fitWallLayout`). Zoom is relative
- * to that fit, so its limits follow the window too.
+ * scaled to the real window (see `fitScale`), the same with or without a
+ * featured photo. A featured photo only sets the zoom the wall opens at
+ * (see `openingZoom`).
  */
 export function useRadialWallLayout(input: {
   photos: readonly PhotoQueryRecord[];
   groupedFoundation?: GroupedWallFoundation | null;
   /** Featured photos that may be drawn as their group's hero tile. */
   featuredPhotoIds?: ReadonlySet<string>;
-  /** The wall's on-screen size; hero tiles fill 90% of it at the default zoom. */
+  /** The wall's on-screen size: it sets the wall's scale. */
   viewport?: { width: number; height: number };
   /** Edge to edge, spaced apart, or spaced apart in frames. */
   spacing?: WallSpacing;
@@ -73,24 +74,29 @@ export function useRadialWallLayout(input: {
   const height = viewport?.height ?? REFERENCE_VIEWPORT.height;
   // Until the wall knows its size, lay out nothing: a wall at the wrong
   // scale would open on the wrong center.
-  const scale = width > 0 && height > 0 ? fitScale(reference, { width, height }) : 0;
+  const scale = width > 0 && height > 0 ? fitScale({ width, height }) : 0;
   return useMemo(() => scaleWallLayout(reference, scale), [reference, scale]);
 }
 
 /**
- * How much a layout made for the reference window is scaled to fit a
- * window: the featured photo the wall opens on fills 90% of it; without
- * one, tiles scale with the window's width as they always have.
+ * How much a layout made for the reference window is scaled for a window:
+ * tiles scale with the window's width, the same for every wall.
  */
-export function fitScale(layout: RadialWallLayout, viewport: { width: number; height: number }): number {
-  const hero = openingFeaturedTile(layout);
-  const raw = hero
-    ? Math.min(
-        (viewport.width * FEATURED_VIEWPORT_SHARE) / hero.width,
-        (viewport.height * FEATURED_VIEWPORT_SHARE) / hero.height,
-      )
-    : computeWorldWidth(viewport.width) / REFERENCE_WORLD_WIDTH;
+export function fitScale(viewport: { width: number; height: number }): number {
+  const raw = computeWorldWidth(viewport.width) / REFERENCE_WORLD_WIDTH;
   return Math.max(SCALE_STEP, Math.round(raw / SCALE_STEP) * SCALE_STEP);
+}
+
+/**
+ * The zoom a wall opens at in a window: the one that shows its featured
+ * photo (the one nearest the middle, where it opens) at its share of the
+ * window, never closer than the wall zooms in; the usual opening zoom
+ * without a featured photo.
+ */
+export function openingZoom(layout: RadialWallLayout, viewport: { width: number; height: number }): number {
+  const hero = openingFeaturedTile(layout);
+  if (!hero || !(viewport.width > 0) || !(viewport.height > 0)) return DEFAULT_WALL_ZOOM;
+  return Math.min(MAX_WALL_ZOOM, featuredOpeningZoom(hero, viewport));
 }
 
 /** The featured photo's tile nearest the middle of the wall, where it opens. */
@@ -202,22 +208,35 @@ export function useCenterCameraOnLayout(input: {
   zoomRef: MutableRefObject<number>;
   publishCamera: (next: CameraState) => void;
   flushCamera: () => void;
+  /** The wall's on-screen size. */
+  viewport: { width: number; height: number };
+  /** Sets the wall's zoom as a selection opens (see `openingZoom`). */
+  setZoom: (zoom: number) => void;
 }): void {
-  const { layout, selectionKey, cameraRef, zoomRef, publishCamera, flushCamera } = input;
+  const { layout, selectionKey, cameraRef, zoomRef, publishCamera, flushCamera, viewport, setZoom } = input;
+  const viewportRef = useRef(viewport);
+  viewportRef.current = viewport;
   const shownRef = useRef<{ layout: RadialWallLayout; selectionKey: string } | null>(null);
   useEffect(() => {
     if (layout.packedPhotoCount === 0) return;
     const shown = shownRef.current;
     shownRef.current = { layout, selectionKey };
     if (shown?.layout === layout) return;
+    const sameAlbums = shown !== null && shown.selectionKey === selectionKey;
+    if (!sameAlbums) {
+      // A selection opens at its own zoom: on its featured photo, if it has one.
+      const opening = openingZoom(layout, viewportRef.current);
+      zoomRef.current = opening;
+      setZoom(opening);
+    }
     const next =
-      shown && shown.selectionKey === selectionKey
+      sameAlbums
         ? cameraHeldOnCenterPhoto(cameraRef.current, shown.layout, layout, zoomRef.current)
         : cameraOnWallCenter(cameraRef.current, layout, zoomRef.current);
     cameraRef.current = next;
     publishCamera(next);
     flushCamera();
-  }, [layout, selectionKey, cameraRef, zoomRef, publishCamera, flushCamera]);
+  }, [layout, selectionKey, cameraRef, zoomRef, publishCamera, flushCamera, setZoom]);
 }
 
 function worldOf(layout: RadialWallLayout): { width: number; height: number } {

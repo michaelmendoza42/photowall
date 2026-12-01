@@ -4,7 +4,7 @@
 // to compare changes by (lower is better). npm run report:packer
 import { it } from 'vitest';
 import type { PhotoQueryRecord } from '../../src/shared/api/photos.js';
-import { buildWallLayout } from '../../src/client/src/features/layout/wallLayout.js';
+import { buildWallLayout, featuredBoxSide } from '../../src/client/src/features/layout/wallLayout.js';
 import { measureWall } from '../../src/client/src/features/layout/wallMetrics.js';
 import { computeWorldWidth, WORLD_WIDTH_MIN } from '../../src/client/src/features/layout/worldWidth.js';
 
@@ -79,7 +79,7 @@ it('reports how well the framed wall is hung', async () => {
   const only = process.env['SETS']?.split(',');
   for (const [name, photos] of Object.entries(sets)) {
     if (only && !only.includes(name)) continue;
-    for (const [vw, vh] of SCREENS) {
+    for (const [vw] of SCREENS) {
       const referenceWidth = Math.max(WORLD_WIDTH_MIN, Math.ceil(computeWorldWidth(vw) / 50) * 50);
       const columnWidth = (referenceWidth * 0.75) / 5;
       const featuredPhotoIds = new Set(photos.filter((p) => p.featured).map((p) => p.id));
@@ -87,7 +87,7 @@ it('reports how well the framed wall is hung', async () => {
       const layout = buildWallLayout({
         photos,
         referenceWidth,
-        featuredBox: { width: Math.floor((vw * 0.9) / 25) * 25, height: Math.floor((vh * 0.9) / 25) * 25 },
+        featuredBox: { width: featuredBoxSide(referenceWidth), height: featuredBoxSide(referenceWidth) },
         featuredPhotoIds,
         spacing,
         framedPacker: process.env['PACKER'] === 'gallery' ? 'gallery' : 'spiral',

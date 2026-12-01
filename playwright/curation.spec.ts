@@ -734,27 +734,32 @@ test('the curator features one photo per album in a frame, confirming before rep
   );
   expect(featured.map((p) => [p.id, p.frame?.frame])).toEqual([[secondId, 'walnut']]);
 
-  // On the wall it is a hero tile filling about 90% of the screen at the
-  // wall's zoom (the frame included), and it pops in its frame on hover.
+  // On the wall it is a hero tile, and it pops in its frame on hover. A
+  // wall opened afresh (a new tab: this one keeps its spot) opens zoomed so
+  // the featured photo, frame included, fills three quarters of the screen,
+  // or nine tenths the short way when it and the screen are turned
+  // opposite ways.
   await page.getByTestId('focused-photo-close').click();
+  const fresh = await page.context().newPage();
+  await fresh.goto('/');
   await expect
-    .poll(async () =>
-      page.evaluate((id) => {
-        const node = document.querySelector(
-          `[data-testid="wall-photo-tile"][data-photo-id="${id}"]`,
-        ) as HTMLElement | null;
-        const zoom = Number(
-          document.querySelector('[data-testid="wall-canvas"]')?.getAttribute('data-zoom'),
-        );
-        if (!node || !zoom) return 0;
-        const rect = node.getBoundingClientRect();
-        return Math.max(
-          rect.width / (0.9 * innerWidth * zoom),
-          rect.height / (0.9 * innerHeight * zoom),
-        );
-      }, secondId),
+    .poll(
+      async () =>
+        fresh.evaluate((id) => {
+          const rects = Array.from(
+            document.querySelectorAll(`[data-testid="wall-photo-tile"][data-photo-id="${id}"]`),
+          ).map((node) => node.getBoundingClientRect());
+          // The wall loops: the copy on screen.
+          const rect = rects.find((r) => r.right > 0 && r.left < innerWidth && r.bottom > 0 && r.top < innerHeight);
+          if (!rect) return 0;
+          const across = rect.height > rect.width !== innerHeight > innerWidth;
+          const fill = Math.max(rect.width / innerWidth, rect.height / innerHeight);
+          return fill / (across ? 0.9 : 0.75);
+        }, secondId),
+      { timeout: 30_000 },
     )
-    .toBeGreaterThan(0.95);
+    .toBeCloseTo(1, 1);
+  await fresh.close();
   // The wall loops, so copies of the tile sit a wall's width away: use
   // the one on screen.
   const viewport = page.viewportSize()!;

@@ -21,7 +21,7 @@ import { WallHoverPopLayer } from "./WallHoverPop.js";
 import { FRAMED_HOVER_MIN_SCALE, gripAt, type LiftGrip } from "../layout/frameLift.js";
 import { useHoverCursorPan } from "./useHoverCursorPan.js";
 import { useWallFocusNavigator } from "./useWallFocusNavigator.js";
-import { useCenterCameraOnLayout, useTileFrames, useRadialWallLayout } from "./useRadialWallLayout.js";
+import { openingZoom, useCenterCameraOnLayout, useTileFrames, useRadialWallLayout } from "./useRadialWallLayout.js";
 import { useOverviewPrefetch } from "./useOverviewPrefetch.js";
 import { useCameraGlide } from "../../lib/useCameraGlide.js";
 import type { WallFocusNavigator } from "./focusNavigation.js";
@@ -35,6 +35,8 @@ import { useTouchPinchZoom } from "./useTouchPinchZoom.js";
 import {
 	clampZoom,
 	DEFAULT_WALL_ZOOM,
+	MIN_WALL_ZOOM,
+	zoomFloor,
 	stepZoom,
 	wheelZoom,
 	zoomAnchorDelta,
@@ -211,12 +213,15 @@ export function SingleStreamWallView(
 	);
 	const [zoom, setZoom] = useState(DEFAULT_WALL_ZOOM);
 
-	// The live zoom. applyZoom, the only writer, updates it with the state,
-	// so handlers see each step at once. Never copy the state back into it:
+	// The live zoom. Its writers (applyZoom, and a selection opening at its
+	// own zoom) update it with the state, so handlers see each step at once.
+	// Never copy the state back into it:
 	// a render that lands after a newer step would restore an older zoom,
 	// and the next step would apply its pivot a second time (the wall
 	// jumped mid-zoom when wheel events came faster than renders).
 	const zoomRef = useRef(zoom);
+	/** The furthest out this wall zooms (see `zoomFloor`). */
+	const minZoomRef = useRef(MIN_WALL_ZOOM);
 
 	const hoverPreviewRef = useRef<HoverPreviewState | null>(null);
 	hoverPreviewRef.current = hoverPreview;
@@ -309,6 +314,7 @@ export function SingleStreamWallView(
 		zoomRef,
 		applyZoom,
 		handlePinchStart,
+		minZoomRef,
 	);
 
 	const dragStateChangeRef = useRef(onDragStateChange);
@@ -380,12 +386,21 @@ export function SingleStreamWallView(
 		zoomRef,
 		publishCamera,
 		flushCamera,
+		viewport: viewportSize,
+		setZoom,
 	});
+	// A wall that opens further out than the usual floor (to show its
+	// featured photo whole) zooms out as far as it opens.
+	const minZoom = useMemo(
+		() => zoomFloor(openingZoom(packedLayout, viewportSize)),
+		[packedLayout, viewportSize],
+	);
+	minZoomRef.current = minZoom;
 
 	const setZoomAtCenter = useCallback(
 		(nextZoom: number) => {
 			const rect = containerRef.current?.getBoundingClientRect();
-			applyZoom(clampZoom(nextZoom), {
+			applyZoom(clampZoom(nextZoom, minZoomRef.current), {
 				x: (rect?.width ?? 0) / 2,
 				y: (rect?.height ?? 0) / 2,
 			});
@@ -563,7 +578,7 @@ export function SingleStreamWallView(
 
 			if (event.ctrlKey || event.metaKey) {
 				const rect = el.getBoundingClientRect();
-				applyZoom(wheelZoom(zoomRef.current, event.deltaY), {
+				applyZoom(wheelZoom(zoomRef.current, event.deltaY, minZoomRef.current), {
 					x: event.clientX - rect.left,
 					y: event.clientY - rect.top,
 				});
@@ -594,7 +609,7 @@ export function SingleStreamWallView(
 	const changeZoom = useCallback(
 		(factor: number) => {
 			const rect = containerRef.current?.getBoundingClientRect();
-			applyZoom(stepZoom(zoomRef.current, factor), {
+			applyZoom(stepZoom(zoomRef.current, factor, minZoomRef.current), {
 				x: (rect?.width ?? 0) / 2,
 				y: (rect?.height ?? 0) / 2,
 			});
@@ -907,7 +922,7 @@ export function SingleStreamWallView(
 				onZoomOut={() => changeZoom(1 / 1.25)}
 				onZoomIn={() => changeZoom(1.25)}
 			/>
-			<ZoomDebugReadout zoom={zoom} />
+			<ZoomDebugReadout zoom={zoom} minZoom={minZoom} />
 
 			<div
 				className="wall-canvas__world wall-canvas__world--hit-targets"

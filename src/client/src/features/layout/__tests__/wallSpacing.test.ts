@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { PhotoQueryRecord } from '../../../../../shared/api/photos.js';
-import { buildWallLayout, MONTAGE_MAX_AREA_SHARE } from '../wallLayout.js';
+import { buildWallLayout, featuredBoxSide, MONTAGE_MAX_AREA_SHARE } from '../wallLayout.js';
 import { computeWorldWidth } from '../worldWidth.js';
 import { galleryFrameGeometry } from '../wallSpacing.js';
 import { galleryMouldingRatio } from '../featuredFrames.js';
@@ -30,6 +30,11 @@ const PHOTOS = Array.from({ length: 160 }, (_, index) => photo(index));
 const BOX = { width: 1440, height: 900 };
 const layoutFor = (spacing: 'none' | 'spaced' | 'framed') =>
   buildWallLayout({ photos: PHOTOS, referenceWidth: 3600, featuredBox: BOX, spacing });
+/** The box a wall of `referenceWidth` lays its featured photos out in. */
+const boxFor = (referenceWidth: number) => {
+  const side = featuredBoxSide(referenceWidth);
+  return { width: side, height: side };
+};
 const tilesOf = (layout: { rows: Array<{ tiles: PackedTile[] }> }) =>
   layout.rows.flatMap((row) => row.tiles);
 
@@ -226,7 +231,7 @@ describe('wall spacing', () => {
     );
     const ids = new Set([photos[1]!.id]);
     for (const viewport of [{ width: 1000, height: 548 }, { width: 1440, height: 900 }, { width: 390, height: 844 }]) {
-      const box = { width: viewport.width * 0.9, height: viewport.height * 0.9 };
+      const box = boxFor(computeWorldWidth(viewport.width));
       for (const [spacing, featuredFrames] of [
         ['none', true],
         ['none', false],
@@ -251,9 +256,9 @@ describe('wall spacing', () => {
     }
   });
 
-  it('keeps a framed wall\'s sizes varied under a small portrait featured photo', () => {
-    // New York / The City: a mostly-portrait album, a portrait featured
-    // photo, a wide screen. The cap binds, yet sizes keep their spread and
+  it('keeps a framed wall\'s sizes varied beside a portrait featured photo', () => {
+    // New York / The City: a mostly-portrait album with a portrait
+    // featured photo. Sizes keep their spread and
     // favorites hang clearly larger (Michael, 2026-11-22: "all the photos
     // are the same size and it doesn't resemble a coherent mosaic at all").
     const photos = Array.from({ length: 400 }, (_, index) => {
@@ -266,7 +271,7 @@ describe('wall spacing', () => {
       const layout = buildWallLayout({
         photos,
         referenceWidth: computeWorldWidth(viewport.width),
-        featuredBox: { width: viewport.width * 0.9, height: viewport.height * 0.9 },
+        featuredBox: boxFor(computeWorldWidth(viewport.width)),
         featuredPhotoIds: ids,
         spacing: 'framed',
       });
@@ -303,7 +308,7 @@ describe('wall spacing', () => {
         const layout = buildWallLayout({
           photos,
           referenceWidth: computeWorldWidth(viewport.width),
-          featuredBox: { width: viewport.width * 0.9, height: viewport.height * 0.9 },
+          featuredBox: boxFor(computeWorldWidth(viewport.width)),
           featuredPhotoIds: ids,
           spacing,
         });
@@ -317,10 +322,10 @@ describe('wall spacing', () => {
     }
   });
 
-  it('shrinks other photos in their own shape under a small portrait featured photo', () => {
-    // A mostly-portrait album with a portrait featured photo on a wide
-    // screen: the featured photo is small, so the cap is tight. Photos
-    // hang smaller instead of squashed into strips, or not at all.
+  it('keeps other photos in their own shape beside a portrait featured photo', () => {
+    // A mostly-portrait album with a portrait featured photo: every photo
+    // hangs, none squashed into strips to stay under the featured photo's
+    // size cap.
     const photos = Array.from({ length: 400 }, (_, index) => {
       const p = photo(index);
       const [width, height] = index % 3 === 2 ? [6000, 4000] : [4000, 6000];
@@ -328,7 +333,7 @@ describe('wall spacing', () => {
     });
     const ids = new Set([photos[0]!.id]);
     for (const viewport of [{ width: 1280, height: 720 }, { width: 1000, height: 390 }, { width: 1512, height: 860 }]) {
-      const box = { width: viewport.width * 0.9, height: viewport.height * 0.9 };
+      const box = boxFor(computeWorldWidth(viewport.width));
       for (const [spacing, featuredFrames] of [
         ['none', true],
         ['none', false],

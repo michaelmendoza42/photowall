@@ -1,9 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import type { PhotoQueryRecord } from '../../../../../shared/api/photos.js';
-import { fitScale, REFERENCE_FEATURED_BOX, scaleWallLayout } from '../useRadialWallLayout.js';
+import { fitScale, openingZoom, REFERENCE_FEATURED_BOX, scaleWallLayout } from '../useRadialWallLayout.js';
 import { buildWallLayout } from '../../layout/wallLayout.js';
 import { REFERENCE_VIEWPORT, REFERENCE_WORLD_WIDTH } from '../../layout/worldWidth.js';
-import { FEATURED_VIEWPORT_SHARE } from '../../layout/featuredGeometry.js';
+import { FEATURED_VIEWPORT_SHARE, FEATURED_VIEWPORT_SHARE_ACROSS } from '../../layout/featuredGeometry.js';
+import { clampZoom, DEFAULT_WALL_ZOOM, MAX_WALL_ZOOM, MIN_WALL_ZOOM, zoomFloor } from '../../../lib/zoomInput.js';
 
 function photo(index: number, width: number, height: number): PhotoQueryRecord {
   return {
@@ -35,39 +36,81 @@ const referenceWall = (featured: PhotoQueryRecord) =>
 const tiles = (layout: { rows: Array<{ tiles: Array<{ photoId: string; width: number; height: number }> }> }) =>
   layout.rows.flatMap((row) => row.tiles);
 
+const fitted = (wall: ReturnType<typeof referenceWall>, viewport: { width: number; height: number }) =>
+  scaleWallLayout(wall, fitScale(viewport));
+/** The share of the window (the larger of across and down) a featured photo fills as its wall opens. */
+const openingFill = (featured: PhotoQueryRecord, viewport: { width: number; height: number }) => {
+  const wall = fitted(referenceWall(featured), viewport);
+  const zoom = openingZoom(wall, viewport);
+  const hero = tiles(wall).find((tile) => tile.photoId === featured.id)!;
+  return { zoom, across: (hero.width * zoom) / viewport.width, down: (hero.height * zoom) / viewport.height };
+};
+const LANDSCAPE_SCREEN = REFERENCE_VIEWPORT;
+const PORTRAIT_SCREEN = { width: 800, height: 1200 };
+
 describe('wall fitted to the window', () => {
-  it('fits the featured photo to 90% of the window, on either side', () => {
-    const featured = photos[1]!;
-    const wall = referenceWall(featured);
-    for (const viewport of [REFERENCE_VIEWPORT, { width: 390, height: 844 }, { width: 2560, height: 1080 }]) {
-      const fitted = scaleWallLayout(wall, fitScale(wall, viewport));
-      const hero = tiles(fitted).find((tile) => tile.photoId === featured.id)!;
-      const fill = Math.max(hero.width / viewport.width, hero.height / viewport.height);
-      expect(fill).toBeCloseTo(FEATURED_VIEWPORT_SHARE, 2);
+  it('hangs the montage the same size with or without a featured photo', () => {
+    // Nothing shrinks to make room for a featured photo (Michael,
+    // 2026-11-30: "all that does is shrink the rest of the wall").
+    const median = (wall: ReturnType<typeof referenceWall>, skip: string | null) => {
+      const areas = tiles(wall)
+        .filter((tile) => tile.photoId !== skip)
+        .map((tile) => tile.width * tile.height)
+        .sort((x, y) => x - y);
+      return areas[areas.length >> 1]!;
+    };
+    for (const featured of [photos[0]!, photos[1]!]) {
+      const without = buildWallLayout({ photos, referenceWidth: REFERENCE_WORLD_WIDTH, featuredBox: REFERENCE_FEATURED_BOX, spacing: 'framed' });
+      const ratio = median(referenceWall(featured), featured.id) / median(without, null);
+      expect(ratio).toBeGreaterThan(0.85);
+      expect(ratio).toBeLessThan(1.15);
+      for (const viewport of [LANDSCAPE_SCREEN, PORTRAIT_SCREEN, { width: 390, height: 844 }]) {
+        expect(fitted(without, viewport).worldWidth / without.worldWidth).toBeCloseTo(
+          fitted(referenceWall(featured), viewport).worldWidth / referenceWall(featured).worldWidth,
+          6,
+        );
+      }
     }
   });
 
-  it('fills 90% of a short window with a portrait featured photo, the rest scaled alike', () => {
-    const featured = photos[0]!;
-    const wall = referenceWall(featured);
-    const viewport = { width: 1200, height: 624 };
-    const fitted = scaleWallLayout(wall, fitScale(wall, viewport));
-    const hero = tiles(fitted).find((tile) => tile.photoId === featured.id)!;
-    expect(hero.height / viewport.height).toBeCloseTo(FEATURED_VIEWPORT_SHARE, 2);
-    // Every photo keeps its size relative to the others.
-    const before = tiles(wall);
-    const after = tiles(fitted);
-    const ratio = after[5]!.width / before[5]!.width;
-    for (let i = 0; i < before.length; i += 1) {
-      expect(after[i]!.width / before[i]!.width).toBeCloseTo(ratio, 6);
-      expect(after[i]!.height / before[i]!.height).toBeCloseTo(ratio, 6);
-    }
+  it('opens with the featured photo filling three quarters of a window turned the same way', () => {
+    const landscape = openingFill(photos[1]!, LANDSCAPE_SCREEN);
+    expect(Math.max(landscape.across, landscape.down)).toBeCloseTo(FEATURED_VIEWPORT_SHARE, 2);
+    const portrait = openingFill(photos[0]!, PORTRAIT_SCREEN);
+    expect(Math.max(portrait.across, portrait.down)).toBeCloseTo(FEATURED_VIEWPORT_SHARE, 2);
+  });
+
+  it('opens with it filling nine tenths the short way of a window turned the other way', () => {
+    // Michael, 2026-11-30: "a portrait photo on a landscape screen should
+    // take 90% height and vice versa".
+    const portrait = openingFill(photos[0]!, LANDSCAPE_SCREEN);
+    expect(portrait.down).toBeCloseTo(FEATURED_VIEWPORT_SHARE_ACROSS, 2);
+    expect(portrait.across).toBeLessThan(FEATURED_VIEWPORT_SHARE);
+    const landscape = openingFill(photos[1]!, PORTRAIT_SCREEN);
+    expect(landscape.across).toBeCloseTo(FEATURED_VIEWPORT_SHARE_ACROSS, 2);
+    expect(landscape.down).toBeLessThan(FEATURED_VIEWPORT_SHARE);
+  });
+
+  it('never opens closer than the wall zooms in, and at the usual zoom without a featured photo', () => {
+    // Tiles stop growing with very wide windows: there the featured photo
+    // would need more than full zoom to fill its share.
+    const huge = openingFill(photos[1]!, { width: 3840, height: 2160 });
+    expect(huge.zoom).toBe(MAX_WALL_ZOOM);
+    const without = buildWallLayout({ photos, referenceWidth: REFERENCE_WORLD_WIDTH, featuredBox: REFERENCE_FEATURED_BOX, spacing: 'framed' });
+    expect(openingZoom(fitted(without, LANDSCAPE_SCREEN), LANDSCAPE_SCREEN)).toBe(DEFAULT_WALL_ZOOM);
+  });
+
+  it('zooms out as far as it opens when that is past the usual floor, never less far', () => {
+    expect(zoomFloor(0.45)).toBe(0.45);
+    expect(zoomFloor(0.8)).toBe(MIN_WALL_ZOOM);
+    expect(clampZoom(0.3, zoomFloor(0.45))).toBe(0.45);
+    expect(clampZoom(0.3)).toBe(MIN_WALL_ZOOM);
   });
 
   it('lays out the same wall for any window: only its scale changes', () => {
     const wall = referenceWall(photos[1]!);
-    const phone = scaleWallLayout(wall, fitScale(wall, { width: 390, height: 844 }));
-    const wide = scaleWallLayout(wall, fitScale(wall, { width: 2560, height: 1440 }));
+    const phone = scaleWallLayout(wall, fitScale({ width: 390, height: 844 }));
+    const wide = scaleWallLayout(wall, fitScale({ width: 2560, height: 1440 }));
     expect(tiles(phone).map((tile) => tile.photoId)).toEqual(tiles(wide).map((tile) => tile.photoId));
     expect(phone.worldWidth / wide.worldWidth).toBeCloseTo(tiles(phone)[0]!.width / tiles(wide)[0]!.width, 6);
   });

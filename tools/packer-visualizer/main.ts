@@ -8,7 +8,7 @@ import type { DecisionOption, GalleryTraceEvent } from '../../src/client/src/fea
 import { galleryMouldingRatio } from '../../src/client/src/features/layout/featuredFrames.js';
 import { galleryFrameGeometry } from '../../src/client/src/features/layout/wallSpacing.js';
 import type { PackedTile } from '../../src/client/src/features/layout/packer.js';
-import { buildWallLayout, type WallLayout } from '../../src/client/src/features/layout/wallLayout.js';
+import { buildWallLayout, featuredBoxSide, type WallLayout } from '../../src/client/src/features/layout/wallLayout.js';
 import { measureWall, type Seam } from '../../src/client/src/features/layout/wallMetrics.js';
 import { computeWorldWidth, WORLD_WIDTH_MIN } from '../../src/client/src/features/layout/worldWidth.js';
 
@@ -135,7 +135,7 @@ async function loadFolders(): Promise<void> {
 // Layout -------------------------------------------------------------------
 
 async function layOut(): Promise<void> {
-  const [vw, vh] = $<HTMLSelectElement>('screen').value.split('x').map(Number) as [number, number];
+  const [vw] = $<HTMLSelectElement>('screen').value.split('x').map(Number) as [number, number?];
   const spacing = $<HTMLSelectElement>('spacing').value as WallSpacing;
   const source = $<HTMLSelectElement>('source').value;
   $('status').textContent = 'Loading photos…';
@@ -152,10 +152,10 @@ async function layOut(): Promise<void> {
     $('status').textContent = 'No photos: pick one or more albums.';
     return;
   }
-  // As the wall does it (useRadialWallLayout): reference width and the
-  // featured photo's box from the screen.
+  // Reference width from the screen; the featured photo's box as the wall
+  // sizes it (featuredBoxSide), whatever the screen.
   const referenceWidth = Math.max(WORLD_WIDTH_MIN, Math.ceil(computeWorldWidth(vw) / 50) * 50);
-  const box = { width: Math.floor((vw * 0.9) / 25) * 25, height: Math.floor((vh * 0.9) / 25) * 25 };
+  const box = { width: featuredBoxSide(referenceWidth), height: featuredBoxSide(referenceWidth) };
   const featuredPhotoIds = new Set(photos.filter((photo) => photo.featured).map((photo) => photo.id));
   const events: GalleryTraceEvent[] = [];
   const started = performance.now();

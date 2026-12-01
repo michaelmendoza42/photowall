@@ -60,33 +60,24 @@ export function buildWallLayout(input: {
         }))
       : groupPhotosByDirectory(photos);
   const featured = featuredPhotoIds ? withFeatured(groups, featuredPhotoIds) : groups;
-  const sized = (tileScale: number, hung: WallSpacing = spacing) => {
-    const options = {
-      referenceWidth: input.referenceWidth,
-      maxRowHeight: DEFAULT_MAX_ROW_HEIGHT,
-      columnWidthFactors: DEFAULT_MOSAIC_COLUMN_FACTORS,
-      tileScale,
-    };
-    const gap = radialMeanColumnWidth(options) * WALL_GAP_RATIO[hung];
-    // On a framed wall the featured frame itself fills the box: its cell is
-    // a gap larger, since every frame sits half a gap in from its cell.
-    const heroBox =
-      hung === 'framed' ? { width: boxWidth + gap, height: boxHeight + gap } : { width: boxWidth, height: boxHeight };
-    const framedHero = hung === 'framed' || heroFramed;
-    return { options, gap, heroBox, maxTileHeight: montageTileCap(featured, heroBox, gap, framedHero) };
+  // The montage always hangs at its usual size, with or without a
+  // featured photo: nothing shrinks to make room for one (Michael,
+  // 2026-11-30: "featured photos should be ~3x larger. but all that does is
+  // shrink the rest of the wall. we need absolute min setting the scale").
+  // The cap holds any photo that would be over its share of the featured
+  // photo's area, one at a time.
+  const options = {
+    referenceWidth: input.referenceWidth,
+    maxRowHeight: DEFAULT_MAX_ROW_HEIGHT,
+    columnWidthFactors: DEFAULT_MOSAIC_COLUMN_FACTORS,
+    tileScale: WALL_TILE_SCALE,
   };
-  let { options, gap, heroBox, maxTileHeight } = sized(WALL_TILE_SCALE);
-  // The size cap is an area: a tile can only meet it by being cut shorter.
-  // Instead the whole montage shrinks evenly, until a favorite two columns
-  // wide fits the cap in its own shape, so sizes keep their spread under
-  // it. Worked out the framed wall's way for every spacing, so switching
-  // spacing never changes how big photos are (Michael, 2026-11-22: "let's
-  // normalize/standarize it all").
-  const forScale = spacing === 'framed' ? maxTileHeight : sized(WALL_TILE_SCALE, 'framed').maxTileHeight;
-  if (forScale) {
-    const scale = columnScaleForCap(featured, forScale, radialMeanColumnWidth(options) * FAVORITE_COLUMNS);
-    if (scale < 1) ({ options, gap, heroBox, maxTileHeight } = sized(WALL_TILE_SCALE * scale));
-  }
+  const gap = radialMeanColumnWidth(options) * WALL_GAP_RATIO[spacing];
+  // On a framed wall the featured frame itself fills the box: its cell is
+  // a gap larger, since every frame sits half a gap in from its cell.
+  const heroBox =
+    spacing === 'framed' ? { width: boxWidth + gap, height: boxHeight + gap } : { width: boxWidth, height: boxHeight };
+  const maxTileHeight = montageTileCap(featured, heroBox, gap, heroFramed);
   const layout = spacing === 'framed'
     ? (input.framedPacker === 'gallery' ? buildGalleryWallLayout : buildSpiralWallLayout)({
         groups: featured,
@@ -136,11 +127,27 @@ const FRAMED_WIDE_ASPECT = 1.9;
 /**
  * How many times bigger, by area (frames included), a featured photo is
  * than every other photo on the wall, against the smallest featured photo
- * there. The one knob: the montage's size cap, how narrow framed walls
- * hang the photos it would squash, and how far columns narrow for it all
- * follow from it.
+ * there. The one knob: the featured photo's own size and the montage's
+ * size cap both follow from it.
  */
 export const FEATURED_AREA_MULTIPLE = 3;
+
+/**
+ * The side of the square box a featured photo is laid out to fill (so a
+ * portrait one hangs as large as the same photo turned landscape), for
+ * walls of `referenceWidth`: a 3:2 featured photo is FEATURED_AREA_MULTIPLE
+ * times the area of a favorite of that shape at its widest. The montage
+ * keeps its own size whatever this is; favorites that would hang larger
+ * than their share of the featured photo are held to it.
+ */
+export function featuredBoxSide(referenceWidth: number): number {
+  const column = radialMeanColumnWidth({
+    referenceWidth,
+    columnWidthFactors: DEFAULT_MOSAIC_COLUMN_FACTORS,
+    tileScale: WALL_TILE_SCALE,
+  });
+  return column * FAVORITE_COLUMNS * Math.sqrt(FEATURED_AREA_MULTIPLE);
+}
 
 /** The largest any other photo may hang, as a share of the featured photo's area. */
 export const MONTAGE_MAX_AREA_SHARE = 1 / FEATURED_AREA_MULTIPLE;
@@ -170,43 +177,6 @@ export function montageTileCap(
   if (!Number.isFinite(smallest)) return null;
   const area = smallest * MONTAGE_MAX_AREA_SHARE;
   return (width) => area / Math.max(1, width - gap) + gap;
-}
-
-/**
- * The share of a wall's photos, tallest first, that may still be cut a
- * little shorter by the size cap once the columns have narrowed for it.
- */
-const COLUMN_CAP_TALLEST_SHARE = 0.25;
-
-/**
- * How much narrower than `columnWidth` the columns must be for all but the
- * tallest of the photos to fit `cap` in their own shape: 1 when they
- * already do.
- */
-export function columnScaleForCap(
-  groups: readonly RadialWallGroup[],
-  cap: (width: number) => number,
-  columnWidth: number,
-): number {
-  const aspects = groups
-    .flatMap((group) => group.photos.filter((photo) => photo !== group.featured))
-    .map((photo) => photo.width / Math.max(1, photo.height))
-    .filter((aspect) => Number.isFinite(aspect) && aspect > 0)
-    .sort((a, b) => a - b);
-  if (aspects.length === 0 || !(columnWidth > 0)) return 1;
-  const aspect = aspects[Math.floor((aspects.length - 1) * COLUMN_CAP_TALLEST_SHARE)]!;
-  const fits = (width: number) => cap(width) >= width / aspect;
-  if (fits(columnWidth)) return 1;
-  // The cap allows more height the narrower a tile is, and the photo needs
-  // less: the widest width that fits, to within a pixel.
-  let low = 0;
-  let high = columnWidth;
-  while (high - low > 1) {
-    const middle = (low + high) / 2;
-    if (fits(middle)) low = middle;
-    else high = middle;
-  }
-  return Math.max(low, 1) / columnWidth;
 }
 
 /** A wall layout, with the gap its tiles were drawn in from their cells. */
