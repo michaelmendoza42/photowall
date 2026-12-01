@@ -2,7 +2,7 @@
 // wall, its menus, the photo view and the editor come out. State and
 // effects live in the hooks under `shell/`.
 
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useLibraryFacets, useLibraryStatus } from '../../hooks/useLibrary.js';
 import { useReviewMark } from '../../hooks/useCuration.js';
 import type { PinEntry } from '../../app/routes.js';
@@ -29,6 +29,7 @@ import { useSpacingVeil } from './shell/useSpacingVeil.js';
 import { useWallSpotPersistence } from './shell/useWallSpotPersistence.js';
 import { setWalkFlag, useWalkthroughs, walkFlagOn, walkthroughsEnabled } from './shell/useWalkthroughs.js';
 import { useAlbumFade } from './shell/useAlbumFade.js';
+import { LayoutAhead } from './shell/LayoutAhead.js';
 import { WallWalkthrough } from './intro/WallWalkthrough.js';
 import { resolvePhotoFrame } from '../layout/featuredFrames.js';
 import { CurationToast, type CurationToastState } from './CurationToast.js';
@@ -136,6 +137,23 @@ export function WallShell({ pinEntryRoute, shareId }: WallShellProps): JSX.Eleme
     wallReady: screen.kind === 'ready',
   });
   const { onFiltersChange: walkToFilters } = walkthroughs;
+  // Where albums walk: the album the pointer rests on in the list lays out
+  // ahead (see LayoutAhead), in case it's picked.
+  const [intendedFilters, setIntendedFilters] = useState<ActiveFilters | null>(null);
+  const intentTimer = useRef<number | null>(null);
+  const handleAlbumIntent = useCallback((next: ActiveFilters | null) => {
+    if (intentTimer.current !== null) window.clearTimeout(intentTimer.current);
+    // Passing over a row isn't resting on it.
+    intentTimer.current = next === null ? null : window.setTimeout(() => setIntendedFilters(next), ALBUM_INTENT_MS);
+  }, []);
+  useEffect(() => () => {
+    if (intentTimer.current !== null) window.clearTimeout(intentTimer.current);
+  }, []);
+  // Once albums are picked, the guess has done its work.
+  const walking = walkthroughs.walk !== null;
+  useEffect(() => {
+    if (walking) setIntendedFilters(null);
+  }, [walking]);
 
   const handleLibraryRootChanged = useCallback(() => {
     setMenuOpen(false);
@@ -283,6 +301,19 @@ export function WallShell({ pinEntryRoute, shareId }: WallShellProps): JSX.Eleme
         />
       )}
 
+      {(walkthroughs.pendingFilters ?? intendedFilters) && hasSnapshot && (
+        <LayoutAhead
+          filters={(walkthroughs.pendingFilters ?? intendedFilters)!}
+          guess={walkthroughs.pendingFilters === null}
+          unprocessedOnly={reviewSettings.hideProcessed && canCurate && !guestView}
+          guestView={guestView}
+          statusSnapshotId={statusSnapshotId}
+          facets={facetsQuery.data ?? null}
+          worldWidth={worldWidth}
+          spacing={shownSpacing}
+          featuredFrames={display.featuredFrames}
+        />
+      )}
       {walkthroughs.walk && (
         <WallWalkthrough
           key={walkthroughs.walk.id}
@@ -301,6 +332,7 @@ export function WallShell({ pinEntryRoute, shareId }: WallShellProps): JSX.Eleme
         }}
         filters={walkthroughs.pendingFilters ?? filters}
         onFiltersChange={handleFiltersChange}
+        {...(walksOn ? { onAlbumIntent: handleAlbumIntent } : {})}
         albumsLocked={walkthroughs.walkLocked}
         facets={treeFacets ?? null}
         curation={{
@@ -419,6 +451,8 @@ export function WallShell({ pinEntryRoute, shareId }: WallShellProps): JSX.Eleme
 }
 
 const NO_LIFTED_TILES: readonly string[] = [];
+/** How long the pointer rests on an album in the list before the wall gets ready for it (ms). */
+const ALBUM_INTENT_MS = 80;
 
 function prefersReducedMotion(): boolean {
   return (

@@ -89,17 +89,127 @@ function layoutOf(inputs: LayoutInputs): WallLayout {
   });
 }
 
+/**
+ * Layouts made for a walk between albums, kept by what they were made from
+ * (the same photos, albums, featured photos and spacing give the same
+ * layout): either made, or being made on the worker. The albums a walk
+ * heads for lay out from the moment they're picked (`layWallOutAhead`),
+ * not once the walk has lifted off the wall, and walking back to albums
+ * seen before doesn't lay them out again.
+ */
+const layouts = new Map<string, WallLayout | Promise<WallLayout>>();
+const LAYOUTS_KEPT = 8;
+
+function layoutKey(inputs: LayoutInputs): string {
+  return JSON.stringify([
+    inputs.photos,
+    inputs.groupedFoundation,
+    inputs.featuredPhotoIds ? [...inputs.featuredPhotoIds].sort() : null,
+    inputs.spacing,
+    inputs.featuredFrames,
+  ]);
+}
+
+function keepLayout(key: string, layout: WallLayout): void {
+  // Newest last; the oldest make way.
+  layouts.delete(key);
+  layouts.set(key, layout);
+  for (const old of layouts.keys()) {
+    if (layouts.size <= LAYOUTS_KEPT) break;
+    if (old !== key) layouts.delete(old);
+  }
+}
+
+/** A wall's layout from the worker: the one kept, the one already on its way, or a new one. */
+function layOutOnWorker(inputs: LayoutInputs, key: string, worker: Worker): Promise<WallLayout> {
+  const kept = layouts.get(key);
+  if (kept) return Promise.resolve(kept);
+  const { photos, groupedFoundation, featuredPhotoIds, spacing, featuredFrames } = inputs;
+  const id = (nextRequest += 1);
+  const made = new Promise<WallLayout>((resolve) => {
+    const onReply = (event: MessageEvent<WallLayoutReply>) => {
+      if (event.data.id !== id) return;
+      worker.removeEventListener('message', onReply);
+      keepLayout(key, event.data.layout);
+      resolve(event.data.layout);
+    };
+    worker.addEventListener('message', onReply);
+  });
+  layouts.set(key, made);
+  const request: WallLayoutRequest = {
+    id,
+    input: {
+      photos: [...photos],
+      groupedFoundation,
+      ...(featuredPhotoIds ? { featuredPhotoIds } : {}),
+      spacing,
+      featuredFrames,
+      referenceWidth: REFERENCE_WORLD_WIDTH,
+      featuredBox: REFERENCE_FEATURED_BOX,
+    },
+  };
+  worker.postMessage(request);
+  return made;
+}
+
+/**
+ * Start laying a wall out on a worker before it's shown, from what
+ * `useRadialWallLayout` will be given for it: the albums a walk is heading
+ * for, or (`guess`) albums that may be picked next. A guess lays out on a
+ * worker of its own, one at a time, so it never holds up albums that were
+ * picked. Nothing happens where albums don't walk, or there are no workers.
+ */
+export function layWallOutAhead(
+  input: {
+    photos: readonly PhotoQueryRecord[];
+    groupedFoundation?: GroupedWallFoundation | null;
+    featuredPhotoIds?: ReadonlySet<string>;
+    spacing?: WallSpacing;
+    featuredFrames?: boolean;
+  },
+  guess = false,
+): void {
+  if (!walkthroughsEnabled() || input.photos.length === 0) return;
+  const worker = guess ? guessWorker() : sharedWorker();
+  if (!worker) return;
+  const inputs: LayoutInputs = {
+    photos: input.photos,
+    groupedFoundation: input.groupedFoundation ?? null,
+    featuredPhotoIds: input.featuredPhotoIds,
+    spacing: input.spacing ?? 'none',
+    featuredFrames: input.featuredFrames ?? true,
+  };
+  const key = layoutKey(inputs);
+  if (guess) {
+    if (guessing || layouts.has(key)) return;
+    guessing = true;
+    void layOutOnWorker(inputs, key, worker).then(() => {
+      guessing = false;
+    });
+    return;
+  }
+  void layOutOnWorker(inputs, key, worker);
+}
+
 let layoutWorker: Worker | null | undefined;
+let spareWorker: Worker | null | undefined;
+/** Whether a guess is laying out. */
+let guessing = false;
 let nextRequest = 0;
+function newWorker(): Worker | null {
+  return typeof Worker === 'undefined'
+    ? null
+    : new Worker(new URL('./wallLayout.worker.ts', import.meta.url), { type: 'module' });
+}
 /** The one layout worker, or null where there are no workers (tests). */
 function sharedWorker(): Worker | null {
-  if (layoutWorker === undefined) {
-    layoutWorker =
-      typeof Worker === 'undefined'
-        ? null
-        : new Worker(new URL('./wallLayout.worker.ts', import.meta.url), { type: 'module' });
-  }
+  if (layoutWorker === undefined) layoutWorker = newWorker();
   return layoutWorker;
+}
+/** A second worker, for layouts that are only guesses (made when the first guess is). */
+function guessWorker(): Worker | null {
+  if (spareWorker === undefined) spareWorker = newWorker();
+  return spareWorker;
 }
 
 /**
@@ -107,8 +217,10 @@ function sharedWorker(): Worker | null {
  * or more to lay out; where picking other albums walks to them in 3D, the
  * new albums lay out on a worker so the walk keeps moving, and show
  * nothing until theirs is ready (the walk mustn't take the old wall for
- * the new one). Everything else lays out at once, as it always has: the
- * first wall, the same albums' refreshed photos, a new spacing.
+ * the new one); a layout kept from before, or started when the albums
+ * were picked, is taken as it is. Everything else lays out at once, as it
+ * always has: the first wall, the same albums' refreshed photos, a new
+ * spacing.
  */
 function useBackgroundLayout(inputs: LayoutInputs, selectionKey: string): WallLayout {
   const { photos, groupedFoundation, featuredPhotoIds, spacing, featuredFrames } = inputs;
@@ -122,8 +234,15 @@ function useBackgroundLayout(inputs: LayoutInputs, selectionKey: string): WallLa
     a.featuredPhotoIds === featuredPhotoIds &&
     a.spacing === spacing &&
     a.featuredFrames === featuredFrames;
-  const ready = same(done?.inputs);
   const [walksOn] = useState(walkthroughsEnabled);
+  // Where albums walk, a layout made before for the same wall is kept (see `layouts`).
+  const key = useMemo(
+    () => (walksOn ? layoutKey({ photos, groupedFoundation, featuredPhotoIds, spacing, featuredFrames }) : ''),
+    [walksOn, photos, groupedFoundation, featuredPhotoIds, spacing, featuredFrames],
+  );
+  const kept = walksOn ? layouts.get(key) : undefined;
+  const made = kept && !(kept instanceof Promise) ? kept : null;
+  const ready = made !== null || same(done?.inputs);
   // Other albums than the wall showed, with a walk to cover the wait.
   const background = worker !== null && walksOn && shown.current !== null && shown.current.key !== selectionKey;
   const now = !ready && !background;
@@ -132,34 +251,26 @@ function useBackgroundLayout(inputs: LayoutInputs, selectionKey: string): WallLa
     [now, photos, groupedFoundation, featuredPhotoIds, spacing, featuredFrames],
   );
   useEffect(() => {
-    if (immediate) setDone({ inputs: { photos, groupedFoundation, featuredPhotoIds, spacing, featuredFrames }, layout: immediate });
+    if (!immediate) return;
+    setDone({ inputs: { photos, groupedFoundation, featuredPhotoIds, spacing, featuredFrames }, layout: immediate });
+    if (walksOn) keepLayout(key, immediate);
   }, [immediate]);
   useEffect(() => {
     if (ready || now || !worker) return undefined;
     const sent = { photos, groupedFoundation, featuredPhotoIds, spacing, featuredFrames };
-    const id = (nextRequest += 1);
-    const onReply = (event: MessageEvent<WallLayoutReply>) => {
-      if (event.data.id === id) setDone({ inputs: sent, layout: event.data.layout });
+    let wanted = true;
+    void layOutOnWorker(sent, key, worker).then((layout) => {
+      if (wanted) setDone({ inputs: sent, layout });
+    });
+    return () => {
+      wanted = false;
     };
-    worker.addEventListener('message', onReply);
-    const request: WallLayoutRequest = {
-      id,
-      input: {
-        photos: [...photos],
-        groupedFoundation,
-        ...(featuredPhotoIds ? { featuredPhotoIds } : {}),
-        spacing,
-        featuredFrames,
-        referenceWidth: REFERENCE_WORLD_WIDTH,
-        featuredBox: REFERENCE_FEATURED_BOX,
-      },
-    };
-    worker.postMessage(request);
-    return () => worker.removeEventListener('message', onReply);
-  }, [ready, now, worker, photos, groupedFoundation, featuredPhotoIds, spacing, featuredFrames]);
-  const layout = ready
-    ? done!.layout
-    : (immediate ?? (shown.current && shown.current.key === selectionKey ? shown.current.layout : EMPTY_LAYOUT));
+  }, [ready, now, worker, key, photos, groupedFoundation, featuredPhotoIds, spacing, featuredFrames]);
+  const layout =
+    made ??
+    (ready
+      ? done!.layout
+      : (immediate ?? (shown.current && shown.current.key === selectionKey ? shown.current.layout : EMPTY_LAYOUT)));
   shown.current = layout === EMPTY_LAYOUT ? shown.current : { key: selectionKey, layout };
   return layout;
 }
