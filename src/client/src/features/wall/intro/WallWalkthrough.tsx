@@ -209,6 +209,30 @@ export function WallWalkthrough({
       const wallElement = document.querySelector('[data-testid=wall-canvas]');
       // The wall's own color under its CSS background's light and texture.
       const wallColor = wallElement ? getComputedStyle(wallElement).backgroundColor : '#14110f';
+      // The 2D wall is out of sight under the 3D: its zoom goes back, and a
+      // switch's new albums can take its place. Once.
+      let covered = false;
+      const cover = () => {
+        if (covered) return;
+        covered = true;
+        // The new albums open at the zoom the old ones were at.
+        restoreZoom();
+        callbacks.current.onLifted();
+        if (request.kind !== 'switch') return;
+        // The new albums load and lay out underneath: hang them once they settle.
+        cancels.push(
+          whenSettled(
+            () => callbacks.current.getSource(),
+            (next) => next.selectionKey !== request.fromKey,
+            (next) => {
+              callbacks.current.onCommitted?.();
+              sceneRef.current?.setDestination(wallOf(next, null, true));
+            },
+            // The new wall never laid out: cut to the 2D wall as it is.
+            () => sceneRef.current?.finish(),
+          ),
+        );
+      };
       void import('./wallWalkScene.js').then(({ WallWalkScene }) => {
         if (cancelled || !stageRef.current) return;
         sceneRef.current = new WallWalkScene({
@@ -225,26 +249,22 @@ export function WallWalkthrough({
             stopStepBack();
             setPhase('walking');
             callbacks.current.onReady();
-          },
-          onLifted: () => {
-            // The new albums open at the zoom the old ones were at.
-            restoreZoom();
-            callbacks.current.onLifted();
             if (request.kind !== 'switch') return;
-            // The new albums load and lay out underneath: hang them once they settle.
-            cancels.push(
-              whenSettled(
-                () => callbacks.current.getSource(),
-                (next) => next.selectionKey !== request.fromKey,
-                (next) => {
-                  callbacks.current.onCommitted?.();
-                  sceneRef.current?.setDestination(wallOf(next, null, true));
-                },
-                // The new wall never laid out: cut to the 2D wall as it is.
-                () => sceneRef.current?.finish(),
-              ),
-            );
+            // A switch doesn't wait for the lift: the frame after the 2D
+            // wall is hidden, the new albums start taking its place, so
+            // albums that are ready are hung before the walk has turned
+            // to face down the hall (after that, the column goes up far off).
+            const whenHidden = () => {
+              if (cancelled || covered) return;
+              const hidden = document.querySelector('[data-testid=wall-shell]')?.getAttribute('data-walkthrough') === 'playing';
+              if (hidden) hiddenFrame = requestAnimationFrame(cover);
+              else hiddenFrame = requestAnimationFrame(whenHidden);
+            };
+            let hiddenFrame = requestAnimationFrame(whenHidden);
+            cancels.push(() => cancelAnimationFrame(hiddenFrame));
           },
+          // Lifted (or skipped) without that: now.
+          onLifted: cover,
           onDone: () => callbacks.current.onDone(),
         });
       });
