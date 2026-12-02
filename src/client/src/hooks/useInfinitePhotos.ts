@@ -7,6 +7,7 @@
 // flattens results across pages.
 
 import {
+  keepPreviousData,
   useInfiniteQuery,
   type UseInfiniteQueryResult,
 } from '@tanstack/react-query';
@@ -25,6 +26,8 @@ export interface UseInfinitePhotosOptions {
   enabled?: boolean;
   /** A curator previewing the wall as a guest. */
   viewAsGuest?: boolean;
+  /** Keep the last filters' photos while new filters load (see `isPlaceholderData`). */
+  keepPrevious?: boolean;
 }
 
 export type InfinitePhotosResult = UseInfiniteQueryResult<
@@ -55,6 +58,7 @@ export function useInfinitePhotos(
     },
     enabled: options.enabled ?? true,
     staleTime: 5_000,
+    ...(options.keepPrevious ? { placeholderData: keepPreviousData } : {}),
   });
 }
 

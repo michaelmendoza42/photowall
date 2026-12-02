@@ -101,6 +101,11 @@ export interface ControlsPanelProps {
   errorMessage?: string | null;
   /** Arriving at the albums just picked: another pick waits until the walk there ends. */
   albumsLocked?: boolean;
+  /**
+   * The pointer is on an album that a click would pick (what the wall
+   * would then show), or has left it (null): the wall may get ready for it.
+   */
+  onAlbumIntent?: (next: ActiveFilters | null) => void;
 }
 
 export function ControlsPanel(props: ControlsPanelProps): JSX.Element {
@@ -184,6 +189,11 @@ export function ControlsPanel(props: ControlsPanelProps): JSX.Element {
     pinPartialFoldersOpen();
     onFiltersChange(pickSingleAlbum(filters, { folder: path }));
   }
+
+  const { onAlbumIntent } = props;
+  const handleIntent = onAlbumIntent
+    ? (path: string | null) => onAlbumIntent(path === null ? null : pickSingleAlbum(filters, { folder: path }))
+    : undefined;
 
   function handleToggleExpanded(path: string, isExpanded: boolean): void {
     setExpandedOverrides((prev) => new Map(prev).set(path, !isExpanded));
@@ -372,6 +382,7 @@ export function ControlsPanel(props: ControlsPanelProps): JSX.Element {
                       checkStates={checkStates}
                       expandedOverrides={expandedOverrides}
                       onToggle={multiSelect ? handleToggleFolder : handlePickFolder}
+                      onIntent={multiSelect ? undefined : handleIntent}
                       onToggleExpanded={handleToggleExpanded}
                       multiSelect={multiSelect}
                       curator={curatorTools}
@@ -537,6 +548,8 @@ interface AlbumTreeItemProps {
   checkStates: ReadonlyMap<string, FolderCheckState>;
   expandedOverrides: ReadonlyMap<string, boolean>;
   onToggle: (path: string) => void;
+  /** The pointer came onto a row that a click would pick, or left it (null). */
+  onIntent?: ((path: string | null) => void) | undefined;
   onToggleExpanded: (path: string, isExpanded: boolean) => void;
   /** Checkboxes when on; otherwise each row picks just that album. */
   multiSelect: boolean;
@@ -550,6 +563,7 @@ function AlbumTreeItem(props: AlbumTreeItemProps): JSX.Element {
     checkStates,
     expandedOverrides,
     onToggle,
+    onIntent,
     onToggleExpanded,
     multiSelect,
     curator,
@@ -613,6 +627,8 @@ function AlbumTreeItem(props: AlbumTreeItemProps): JSX.Element {
             data-selected={selectedAttr}
             aria-pressed={state === 'all'}
             onClick={() => onToggle(node.path)}
+            onPointerEnter={onIntent ? () => onIntent(node.path) : undefined}
+            onPointerLeave={onIntent ? () => onIntent(null) : undefined}
           >
             {name}
           </button>
@@ -670,6 +686,7 @@ function AlbumTreeItem(props: AlbumTreeItemProps): JSX.Element {
               checkStates={checkStates}
               expandedOverrides={expandedOverrides}
               onToggle={onToggle}
+              onIntent={onIntent}
               onToggleExpanded={onToggleExpanded}
               multiSelect={multiSelect}
               curator={curator}

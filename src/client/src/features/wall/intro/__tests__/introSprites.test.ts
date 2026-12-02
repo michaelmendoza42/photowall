@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { PhotoQueryRecord } from '../../../../../../shared/api/photos.js';
 import { DEFAULT_OVERSCAN } from '../../../../state/layout.js';
 import { packJustifiedRows } from '../../../layout/packer.js';
-import { buildPixiSceneSprites } from '../../pixiScene.js';
+import { buildPixiSceneSprites, overviewVariant } from '../../pixiScene.js';
 import { projectSingleStreamSceneModel } from '../../singleStreamSceneModel.js';
 import { introSprites, type IntroWallSource } from '../introSprites.js';
 
@@ -85,5 +85,25 @@ describe('introSprites', () => {
     // Up to 1.8 screens above the view's middle, down to 1.4 below it.
     expect(Math.min(...intro.map((s) => s.y))).toBeLessThan(-1.2 * bottom);
     expect(Math.max(...intro.map((s) => s.y + s.height))).toBeGreaterThan(1.8 * bottom);
+  });
+
+  it("previews each photo with the image the 2D wall shows zoomed out, so it's already loaded", () => {
+    // Small enough tiles for the mini tier on the zoomed-out wall.
+    const small = packJustifiedRows(
+      Array.from({ length: 400 }, (_, index) => photo(index)),
+      { worldWidth: 1200, maxRowHeight: 460 },
+      false,
+    );
+    const longEdges = new Map(
+      small.rows.flatMap((row) => row.tiles).map((tile) => [tile.photoId, Math.max(tile.width, tile.height)]),
+    );
+    for (const miniThumbnails of [true, false]) {
+      const intro = introSprites({ ...source, packed: small, worldWidth: 1200, miniThumbnails }, { across: 2.8, above: 1.8, below: 1.4 });
+      for (const sprite of intro) {
+        const variant = overviewVariant(longEdges.get(sprite.photoId)!, 1, miniThumbnails);
+        expect(sprite.preview, sprite.photoId).toContain(`variant=${variant}&`);
+      }
+      expect(intro.some((sprite) => sprite.preview.includes('variant=mini&'))).toBe(miniThumbnails);
+    }
   });
 });

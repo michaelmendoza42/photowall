@@ -26,7 +26,7 @@ import { useOverviewPrefetch } from "./useOverviewPrefetch.js";
 import { useCameraGlide } from "../../lib/useCameraGlide.js";
 import type { WallFocusNavigator } from "./focusNavigation.js";
 import { PixiWallSurface } from "./PixiWallSurface.js";
-import { wallPixelRatio, type PixiSceneTileInput } from "./pixiScene.js";
+import { wallPixelRatio, wallUsesMiniThumbnails, type PixiSceneTileInput } from "./pixiScene.js";
 import type { IntroWallSource } from "./intro/introSprites.js";
 import { WallSunlight } from "./WallSunlight.js";
 import { WallZoomControls } from "./WallZoomControls.js";
@@ -353,6 +353,7 @@ export function SingleStreamWallView(
 		featuredPhotoIds,
 		viewport: viewportSize,
 		spacing,
+		selectionKey,
 		featuredFrames,
 	});
 	const tileFrames = useTileFrames(packedLayout, photos, photosById, randomFrames, featuredFrames);
@@ -451,18 +452,8 @@ export function SingleStreamWallView(
 		overscan,
 		pixelRatio: wallPixelRatio(),
 		decorate: decorateTile,
+		miniThumbnails: wallUsesMiniThumbnails(),
 		...(mediaSourceResolver ? { mediaSourceResolver } : {}),
-		// Not clamped to the zoom range: it has to match the 3D step back exactly.
-		zoomAtCenter: (nextZoom: number) => {
-			const rect = containerRef.current?.getBoundingClientRect();
-			applyZoom(nextZoom, { x: (rect?.width ?? 0) / 2, y: (rect?.height ?? 0) / 2 });
-		},
-		panBy: (dx: number) => {
-			const next = panBy(cameraRef.current, { dx, dy: 0 });
-			cameraRef.current = next;
-			publishCamera(next);
-			flushCamera();
-		},
 	};
 	const latestWalkSource = useRef(walkSource);
 	latestWalkSource.current = walkSource;

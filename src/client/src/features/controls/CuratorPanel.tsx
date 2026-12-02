@@ -353,7 +353,7 @@ export function CuratorPanel(props: CuratorPanelProps): JSX.Element {
                 checked={props.walkBetweenAlbums}
                 onChange={(e) => props.onWalkBetweenAlbumsChange(e.target.checked)}
               />
-              <span>Experimental: walk between albums (this browser, reloads)</span>
+              <span>Walk between albums (this browser, reloads)</span>
             </label>
           </section>
         </section>

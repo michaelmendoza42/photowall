@@ -94,6 +94,13 @@ const SNAP_MAX_GROW = 0.3;
 const SLIDE_REACH = CELLS_PER_COLUMN * 2;
 /** Buckets (cells) of the spatial index, and of the record of where frames last hung. */
 const BUCKET = CELLS_PER_COLUMN;
+/**
+ * The spatial index's table of buckets: this many a side, starting this
+ * many before the wall's origin (a wall grows a little past it both ways).
+ * A wall of some thousands of photos is a few dozen buckets a side.
+ */
+const BUCKET_TABLE = 512;
+const BUCKET_TABLE_START = 128;
 const CHANGE_BUCKET = 4 * CELLS_PER_COLUMN;
 /** Open spots looked at each step, nearest the middle first. */
 const SPOTS = 12;
@@ -564,16 +571,41 @@ function hangSpiral(
   let bounds: Rect | null = edges;
   let cleaning = false;
 
-  // Spatial index: frames by column-sized bucket.
-  const buckets = new Map<number, number[]>();
+  // Spatial index: frames by column-sized bucket. It's asked about a
+  // million times a wall, so the buckets sit in a flat table (no hashing);
+  // a wall that outgrows the table keeps the rest in a map.
+  const table: Array<number[] | undefined> = new Array(BUCKET_TABLE * BUCKET_TABLE);
+  const tabled: number[] = [];
+  const beyond = new Map<number, number[]>();
   const bucketKey = (bx: number, by: number) => bx * 65536 + by;
+  /** A bucket's place in the table, or -1 beyond it. */
+  const slotOf = (bx: number, by: number) => {
+    const tx = bx + BUCKET_TABLE_START;
+    const ty = by + BUCKET_TABLE_START;
+    return tx >= 0 && tx < BUCKET_TABLE && ty >= 0 && ty < BUCKET_TABLE ? tx * BUCKET_TABLE + ty : -1;
+  };
+  const bucketAt = (bx: number, by: number) => {
+    const slot = slotOf(bx, by);
+    return slot >= 0 ? table[slot] : beyond.get(bucketKey(bx, by));
+  };
+  const clearBuckets = () => {
+    for (const slot of tabled) table[slot] = undefined;
+    tabled.length = 0;
+    beyond.clear();
+  };
   const index = (frame: Frame, at: number) => {
     for (let bx = Math.floor(frame.x / BUCKET); bx <= Math.floor((frame.x + frame.w - 1) / BUCKET); bx += 1) {
       for (let by = Math.floor(frame.y / BUCKET); by <= Math.floor((frame.y + frame.h - 1) / BUCKET); by += 1) {
-        const key = bucketKey(bx, by);
-        const list = buckets.get(key);
-        if (!list) buckets.set(key, [at]);
-        else if (list[list.length - 1] !== at) list.push(at);
+        const list = bucketAt(bx, by);
+        if (list) {
+          if (list[list.length - 1] !== at) list.push(at);
+          continue;
+        }
+        const slot = slotOf(bx, by);
+        if (slot >= 0) {
+          table[slot] = [at];
+          tabled.push(slot);
+        } else beyond.set(bucketKey(bx, by), [at]);
       }
     }
   };
@@ -587,11 +619,15 @@ function hangSpiral(
     const y0 = rect.y - margin;
     const x1 = rect.x + rect.w + margin;
     const y1 = rect.y + rect.h + margin;
-    for (let bx = Math.floor(x0 / BUCKET); bx <= Math.floor((x1 - 1) / BUCKET); bx += 1) {
-      for (let by = Math.floor(y0 / BUCKET); by <= Math.floor((y1 - 1) / BUCKET); by += 1) {
-        const list = buckets.get(bucketKey(bx, by));
+    const bx1 = Math.floor((x1 - 1) / BUCKET);
+    const by0 = Math.floor(y0 / BUCKET);
+    const by1 = Math.floor((y1 - 1) / BUCKET);
+    for (let bx = Math.floor(x0 / BUCKET); bx <= bx1; bx += 1) {
+      for (let by = by0; by <= by1; by += 1) {
+        const list = bucketAt(bx, by);
         if (!list) continue;
-        for (const i of list) {
+        for (let at = 0; at < list.length; at += 1) {
+          const i = list[at]!;
           if (stamps[i] === stamp) continue;
           stamps[i] = stamp;
           const f = frames[i]!;
@@ -602,10 +638,29 @@ function hangSpiral(
     }
     return found;
   };
+  /** Whether any frame overlaps a rect (`near(rect).length > 0`, without the list). */
+  const taken = (rect: Rect): boolean => {
+    const x1 = rect.x + rect.w;
+    const y1 = rect.y + rect.h;
+    const bx1 = Math.floor((x1 - 1) / BUCKET);
+    const by0 = Math.floor(rect.y / BUCKET);
+    const by1 = Math.floor((y1 - 1) / BUCKET);
+    for (let bx = Math.floor(rect.x / BUCKET); bx <= bx1; bx += 1) {
+      for (let by = by0; by <= by1; by += 1) {
+        const list = bucketAt(bx, by);
+        if (!list) continue;
+        for (let at = 0; at < list.length; at += 1) {
+          const f = frames[list[at]!]!;
+          if (!f.gone && f.x < x1 && f.x + f.w > rect.x && f.y < y1 && f.y + f.h > rect.y) return true;
+        }
+      }
+    }
+    return false;
+  };
   const inside = (rect: Rect) =>
     !bounds ||
     (rect.x >= bounds.x && rect.y >= bounds.y && rect.x + rect.w <= bounds.x + bounds.w && rect.y + rect.h <= bounds.y + bounds.h);
-  const free = (rect: Rect) => inside(rect) && near(rect).length === 0;
+  const free = (rect: Rect) => inside(rect) && !taken(rect);
 
   // Gap lines between frames, for seams: vertical by x, horizontal by y,
   // each kept as sorted runs (frame edges that touch end to end merge).
@@ -1347,7 +1402,7 @@ function hangSpiral(
 
   /** The spatial index and gap lines built again from the frames as they stand. */
   function reindex(): void {
-    buckets.clear();
+    clearBuckets();
     verticalLines.clear();
     horizontalLines.clear();
     frames.forEach((f, at) => {

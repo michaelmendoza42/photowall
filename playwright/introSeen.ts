@@ -1,9 +1,9 @@
 // The walk-in intro plays on a browser's first visit, and switching albums
 // walks to them in 3D; every Playwright context starts as a first visit.
 // Specs about the wall start as returning visitors with the walk between
-// albums off (it's behind a flag, off by default), so album switches fade
-// instead; playwright/wall-intro.spec.ts and playwright/wall-walk.spec.ts
-// turn it on.
+// albums turned off (it's on by default), so album switches fade instead
+// and don't wait on 3D drawn in software; playwright/wall-intro.spec.ts and
+// playwright/wall-walk.spec.ts turn it back on.
 
 export const INTRO_SEEN_KEY = 'photo-wall.intro-seen.v1';
 export const WALKTHROUGHS_KEY = 'photo-wall.walkthroughs.v1';

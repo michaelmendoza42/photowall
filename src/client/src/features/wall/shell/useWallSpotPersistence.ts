@@ -3,6 +3,9 @@ import type { PhotoQueryRecord } from '../../../../../shared/api/photos.js';
 import type { WallFocusNavigator } from '../focusNavigation.js';
 import { readWallSpot, writeWallSpot, type WallSpot } from '../wallSpot.js';
 
+/** How long a reload waits for the wall to lay out before giving up on its spot. */
+const SPOT_WAIT_MS = 15_000;
+
 /**
  * A reload comes back to the same spot on the wall, and reopens the photo
  * that was open, unless a share link takes over. Saved per tab when the
@@ -36,16 +39,25 @@ export function useWallSpotPersistence({
   useEffect(() => {
     const spot = pendingSpotRef.current;
     if (!wallReady || !spot) return undefined;
-    const frame = requestAnimationFrame(() => {
+    // The wall lays out in the background: wait until it has (it shows a
+    // photo in the middle), then go back to the spot.
+    const startedAt = performance.now();
+    let frame = 0;
+    const restore = () => {
       const navigator = focusNavigatorRef.current;
-      if (!navigator) return;
+      const laidOut = navigator?.currentView().photoId != null;
+      if (!navigator || (!laidOut && performance.now() - startedAt < SPOT_WAIT_MS)) {
+        frame = requestAnimationFrame(restore);
+        return;
+      }
       pendingSpotRef.current = null;
       if (photosByIdRef.current.has(spot.photoId)) navigator.centerOn(spot.photoId, spot.zoom);
       const focused = spot.focusedPhotoId
         ? photosByIdRef.current.get(spot.focusedPhotoId)
         : undefined;
       if (focused) onPhotoOpen(focused);
-    });
+    };
+    frame = requestAnimationFrame(restore);
     return () => cancelAnimationFrame(frame);
   }, [wallReady, photos, onPhotoOpen, photosByIdRef, focusNavigatorRef]);
 

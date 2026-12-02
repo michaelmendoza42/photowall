@@ -9,9 +9,10 @@ import type { IntroWallSource } from '../intro/introSprites.js';
 import { prewarmWalks, type WalkRequest } from '../intro/WallWalkthrough.js';
 
 /**
- * This browser's feature flag for walking between albums in 3D: off unless
- * set to 'on' (the curator menu's Debug section flips it), while it's being
- * worked on; picking an album fades instead (Michael, 2026-11-24).
+ * This browser's switch for walking between albums in 3D: on unless set to
+ * 'off' (the curator menu's Debug section flips it); off, picking an album
+ * fades instead. On by default since 2026-12-01 (Michael: "merge branch and
+ * set as default"); off by default from 2026-11-24 while it was worked on.
  */
 export const WALKTHROUGHS_STORAGE_KEY = 'photo-wall.walkthroughs.v1';
 
@@ -26,20 +27,20 @@ export function walkthroughsEnabled(): boolean {
   return walkFlagOn();
 }
 
-/** The walk-between-albums flag as this browser has it. */
+/** The walk-between-albums switch as this browser has it. */
 export function walkFlagOn(): boolean {
   try {
-    return window.localStorage.getItem(WALKTHROUGHS_STORAGE_KEY) === 'on';
+    return window.localStorage.getItem(WALKTHROUGHS_STORAGE_KEY) !== 'off';
   } catch {
-    return false;
+    return true;
   }
 }
 
 /** Turn walking between albums on or off in this browser; it takes effect on the next page load. */
 export function setWalkFlag(on: boolean): void {
   try {
-    if (on) window.localStorage.setItem(WALKTHROUGHS_STORAGE_KEY, 'on');
-    else window.localStorage.removeItem(WALKTHROUGHS_STORAGE_KEY);
+    if (on) window.localStorage.removeItem(WALKTHROUGHS_STORAGE_KEY);
+    else window.localStorage.setItem(WALKTHROUGHS_STORAGE_KEY, 'off');
   } catch {
     // Not remembered: stays as it was.
   }
@@ -69,11 +70,17 @@ export function useWalkthroughs(input: {
   pendingFilters: ActiveFilters | null;
   /** A switch is walking to its albums: the picker waits until it arrives. */
   walkLocked: boolean;
+  /**
+   * A switch is standing on its first frame while the albums picked lay
+   * out and both walls' photos come in: a small "Loading…" shows over it.
+   */
+  walkLoading: boolean;
   onFiltersChange: (next: ActiveFilters) => void;
   replayIntro: () => void;
   walkHandlers: {
     onReady: () => void;
     onLifted: () => void;
+    onMoving: () => void;
     onCommitted: () => void;
     onDone: () => void;
   };
@@ -98,6 +105,8 @@ export function useWalkthroughs(input: {
   const pendingFiltersRef = useRef<ActiveFilters | null>(null);
   const [pendingFilters, setPendingFilters] = useState<ActiveFilters | null>(null);
   const [walkLocked, setWalkLocked] = useState(false);
+  // The walk in hand has started to move (a switch stands still until its photos are in).
+  const [walkMoving, setWalkMoving] = useState(false);
 
   const finishWalk = useCallback(() => {
     if (walk?.kind === 'intro') {
@@ -151,6 +160,7 @@ export function useWalkthroughs(input: {
       if (changed && showing && walk === null && walkthroughsEnabled()) {
         pendingFiltersRef.current = next;
         setPendingFilters(next);
+        setWalkMoving(false);
         setWalk({
           id: ++walkIdRef.current,
           kind: 'switch',
@@ -182,11 +192,13 @@ export function useWalkthroughs(input: {
     walkHidesWall,
     pendingFilters,
     walkLocked,
+    walkLoading: walk?.kind === 'switch' && !walkMoving,
     onFiltersChange,
     replayIntro,
     walkHandlers: {
       onReady: () => setWalkHidesWall(true),
       onLifted: applyPendingFilters,
+      onMoving: () => setWalkMoving(true),
       onCommitted: () => setWalkLocked(true),
       onDone: finishWalk,
     },
