@@ -79,8 +79,8 @@ export function WallShell({ pinEntryRoute, shareId }: WallShellProps): JSX.Eleme
   const treeFacets = guestView ? curatorFacetsQuery.data : facetsQuery.data;
   const [filters, setFilters] = useWallFilters(treeFacets?.folders);
   const curatorControls = useCuratorControls({ isCurator, setControlsError, setToast });
-  // Walking between albums is behind a feature flag (see useWalkthroughs);
-  // where it's on, the wall stays up while the new albums load.
+  // Picking albums walks to them (unless turned off in this browser, see
+  // useWalkthroughs); then the wall stays up while the new albums load.
   const [walksOn] = useState(walkthroughsEnabled);
 
   const { photosQuery, pages, photos, firstPage, selectionKey, onLoadMore } = useWallPhotos({
@@ -180,7 +180,7 @@ export function WallShell({ pinEntryRoute, shareId }: WallShellProps): JSX.Eleme
   });
   const { shownSpacing, veilRef } = useSpacingVeil(display.spacing, wallReady);
   const fadeToFilters = useAlbumFade({ veilRef, setFilters, wallReady, selectionKey });
-  // Walking between albums is behind a flag; picking albums fades by default.
+  // Picking albums walks to them; turned off in this browser, it fades.
   const handleFiltersChange = useCallback(
     (next: ActiveFilters) => {
       setControlsError(null);

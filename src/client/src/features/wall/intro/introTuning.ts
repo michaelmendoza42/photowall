@@ -46,17 +46,18 @@ export const INTRO_TUNING = {
   /** How much the 3D light shades the wall and frames before flattening (0 none, 1 all). */
   lightStrength: 0.55,
   /**
-   * Switching galleries: the view lifts into 3D and moves along one arc to
-   * the new gallery's view: back from the wall and in again, deeper the
-   * longer the new albums take to load. About 4.5 seconds when they're
-   * ready straight away.
+   * Switching galleries: the view stands still on the old gallery's view
+   * until the new one is there and its photos are in, then lifts into 3D
+   * as it walks one shallow arc to the new gallery's view: back from the
+   * wall and in again.
    */
   switchLiftSeconds: 0.35,
-  /** Seconds a quick switch takes, from the old view to the new. */
+  /** Seconds the walk takes, from the old view to the new. */
   switchQuickSeconds: 4.5,
   /**
-   * A switch hangs the 2D wall's own frames only around the views it starts
-   * and ends on (this many screens across and high)...
+   * A switch hangs the 2D wall's own frames, standing off the wall, only
+   * around the views it starts and ends on (this many screens across and
+   * high)...
    */
   switchNearScreens: { across: 1.1, high: 1.1 },
   /**
@@ -67,23 +68,15 @@ export const INTRO_TUNING = {
    * the view's own and are left off, which leaves bare wall round the view.
    */
   switchFarScale: 1,
-  /** Walking pace along the wall, in view widths a second. */
-  switchWalkScreensPerSecond: 1.7,
-  /** Seconds to get up to walking pace from the start. */
-  switchRampSeconds: 1.4,
-  /** How deep the arc is, as a share of its length: for a quick switch... */
-  switchArcShallow: 0.14,
-  /** ...and for a walk `switchArcDeepAfter` times as long, or longer. */
-  switchArcDeep: 0.36,
-  switchArcDeepAfter: 2.5,
-  /** The furthest back from the 2D view the arc goes, in meters (the hall is about 12 across). */
-  switchArcMaxMeters: 7,
   /**
-   * The 2D wall carries the start of the walk (zooming out and panning, which
-   * on a flat wall looks the same) until the 3D is up, for at most this many
-   * seconds; past that it holds still and the 3D carries on from there.
+   * The pace the heading turns with, in view widths a second: at this
+   * speed the visitor faces `switchGlanceDegrees` down the hall.
    */
-  switchFlatLeadSeconds: 1,
+  switchWalkScreensPerSecond: 1.7,
+  /** How deep the arc is, as a share of its length... */
+  switchArcDepth: 0.14,
+  /** ...never further back than this from the 2D view, in meters (the hall is about 12 across). */
+  switchArcMaxMeters: 7,
   /**
    * How far the visitor turns to face down the hall at walking pace, in
    * degrees (90 is straight along it): they face the way they walk, turning
@@ -92,9 +85,8 @@ export const INTRO_TUNING = {
   switchGlanceDegrees: 75,
   /**
    * Along the wall, the column between two galleries stands this many view
-   * widths from the middle of the new gallery's view, and at least this far
-   * ahead of the visitor when it goes up (so the old gallery runs a screen
-   * past the view's edge before it ends, more the longer the walk).
+   * widths from the middle of each gallery's view (so the old gallery runs
+   * a screen past its view's edge before it ends).
    */
   switchColumnScreens: 1.5,
   /** The least distance between two galleries' views along the wall, in meters, so the walk isn't a shuffle. */
@@ -103,7 +95,9 @@ export const INTRO_TUNING = {
    * A switch stands still on its first frame (which is the 2D wall) until
    * everything it will show is in: the old gallery's photos, the new albums
    * hung past the column, and theirs. Then nothing arrives while it walks.
-   * For at most this many seconds; after that it walks anyway.
+   * Once the new albums are there, it waits for their photos at most until
+   * this many seconds after the pick; after that it walks and they come in
+   * on the way.
    */
   switchHoldSeconds: 6,
   /** Longest to wait for the photos in view to load before starting anyway, in seconds. */

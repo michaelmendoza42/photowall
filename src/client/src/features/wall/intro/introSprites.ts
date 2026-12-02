@@ -29,10 +29,6 @@ export interface IntroWallSource {
   mediaSourceResolver?: WallMediaSourceResolver;
   /** The 2D wall shows zoomed-out photos at the mini tier (see wallUsesMiniThumbnails). */
   miniThumbnails?: boolean;
-  /** Zoom the 2D wall about the middle of the screen (a switch starts its walk this way, before the 3D is up). */
-  zoomAtCenter?: (zoom: number) => void;
-  /** Pan the 2D wall sideways by this many world units. */
-  panBy?: (dx: number) => void;
 }
 
 /** How much wall around the view to take, in screens: across (centered), and above and below its middle. */

@@ -96,11 +96,16 @@ describe('SwitchWalk', () => {
   const end = endDistance(T);
   const quick = switchSideOffset(W, T);
   const directions: SwitchDirection[] = ['left', 'right'];
-  /** A walk whose new gallery is there `readyAt` seconds in, a column-and-a-bit ahead. */
-  const walkReadyAt = (readyAt: number, direction: SwitchDirection = 'right') => {
+  /** A walk that stood still until `readyAt` seconds in, then walks to a gallery `x1` meters along. */
+  const walkFrom = (readyAt: number, direction: SwitchDirection = 'right', x1 = quick) => {
     const walk = new SwitchWalk(direction, W, T);
-    walk.arrive(readyAt, Math.max(quick, walk.along(readyAt).x + quick));
+    walk.arrive(readyAt, x1);
     return walk;
+  };
+  const deepest = (walk: SwitchWalk) => {
+    let most = 0;
+    for (let t = 0; t <= walk.endsAt; t += 0.01) most = Math.max(most, walk.pose(t).z - end);
+    return most;
   };
 
   it('starts exactly on the current 2D view, flat', () => {
@@ -114,57 +119,64 @@ describe('SwitchWalk', () => {
     }
   });
 
-  it('ready straight away, takes about 4.5 seconds along a shallow arc and ends exactly on the new 2D view', () => {
+  it('stands still, flat on the view, until the new gallery is there', () => {
+    const walk = new SwitchWalk('right', W, T);
+    expect(walk.endsAt).toBe(Number.POSITIVE_INFINITY);
+    expect(walk.liftedAt).toBe(Number.POSITIVE_INFINITY);
+    for (const t of [0.5, 2, 10]) expect(walk.pose(t)).toEqual(walk.pose(0));
+    // Once it's there, it still stands still up to that moment.
+    walk.arrive(2, quick);
+    expect(walk.pose(1.9)).toEqual(walk.pose(0));
+    expect(walk.pose(2)).toEqual(walk.pose(0));
+  });
+
+  it('then takes about 4.5 seconds along a shallow arc and ends exactly on the new 2D view', () => {
     for (const direction of directions) {
-      const walk = walkReadyAt(0.05, direction);
-      expect(walk.endsAt).toBeGreaterThan(4);
-      expect(walk.endsAt).toBeLessThan(5);
+      const walk = walkFrom(1.2, direction);
+      expect(walk.endsAt - 1.2).toBeGreaterThan(4);
+      expect(walk.endsAt - 1.2).toBeLessThan(5);
       const done = walk.pose(walk.endsAt);
-      expect(done.x).toBeCloseTo((direction === 'right' ? 1 : -1) * quick, 2);
+      expect(done.x).toBeCloseTo((direction === 'right' ? 1 : -1) * quick, 9);
       expect(done.z).toBeCloseTo(end, 6);
       expect(done.yaw).toBeCloseTo(0, 6);
       expect(done.depth).toBe(0);
       // Shallow: its deepest is about a seventh of its length back.
-      let deepest = 0;
-      for (let t = 0; t <= walk.endsAt; t += 0.01) deepest = Math.max(deepest, walk.pose(t).z - end);
-      expect(deepest / quick).toBeGreaterThan(0.1);
-      expect(deepest / quick).toBeLessThan(0.18);
+      expect(deepest(walk) / quick).toBeGreaterThan(0.1);
+      expect(deepest(walk) / quick).toBeLessThan(0.18);
     }
   });
 
-  it('curves deeper the longer the new albums take, never further back than the hall allows', () => {
-    const deepest = (walk: SwitchWalk) => {
+  it('never swings further back than the hall allows', () => {
+    expect(deepest(walkFrom(0, 'right', 200))).toBeLessThanOrEqual(T.switchArcMaxMeters + 1e-9);
+  });
+
+  it('lifts into 3D as it starts to move', () => {
+    const walk = walkFrom(0.6);
+    expect(walk.pose(0.6).depth).toBe(0);
+    expect(walk.pose(0.6 + T.switchLiftSeconds).depth).toBe(1);
+    expect(walk.liftedAt).toBeCloseTo(0.6 + T.switchLiftSeconds, 9);
+  });
+
+  it('faces down the hall the way it walks, turned well round at its fastest', () => {
+    for (const direction of directions) {
+      const walk = walkFrom(0, direction);
+      // Turning right is a negative yaw.
+      const sign = direction === 'right' ? 1 : -1;
       let most = 0;
-      for (let t = 0; t <= walk.endsAt; t += 0.01) most = Math.max(most, walk.pose(t).z - end);
-      return most;
-    };
-    const depths = [0.05, 1.5, 3, 6].map((readyAt) => deepest(walkReadyAt(readyAt)));
-    for (let i = 1; i < depths.length; i += 1) expect(depths[i]!).toBeGreaterThanOrEqual(depths[i - 1]! - 1e-3);
-    expect(depths[2]!).toBeGreaterThan(depths[0]! * 1.8);
-    expect(Math.max(...depths)).toBeLessThanOrEqual(T.switchArcMaxMeters + 1e-9);
+      for (let t = 0; t <= walk.endsAt; t += 0.01) most = Math.max(most, -sign * walk.pose(t).yaw);
+      expect((most * 180) / Math.PI).toBeGreaterThan(30);
+      expect((most * 180) / Math.PI).toBeLessThan(T.switchGlanceDegrees);
+    }
   });
 
-  it('while the new albums load, walks on at the middle of its arc, facing down the hall', () => {
-    const walk = new SwitchWalk('right', W, T);
-    const later = walk.pose(10);
-    expect(walk.endsAt).toBe(Number.POSITIVE_INFINITY);
-    expect(walk.arc(10).p).toBeGreaterThan(0.45);
-    expect((-later.yaw * 180) / Math.PI).toBeGreaterThan(T.switchGlanceDegrees * 0.95);
-    expect(later.depth).toBe(1);
-    expect(new SwitchWalk('left', W, T).pose(10).yaw).toBeGreaterThan(0);
-  });
-
-  it('never runs past the new view, whenever it gets there', () => {
-    for (const readyAt of [0.05, 1, 2.5, 5]) {
-      const walk = walkReadyAt(readyAt);
-      const target = walk.along(walk.endsAt).x;
-      let previous = 0;
-      for (let t = 0; t <= walk.endsAt; t += 0.01) {
-        const { x } = walk.along(t);
-        expect(x).toBeGreaterThanOrEqual(previous - 1e-9);
-        expect(x).toBeLessThanOrEqual(target + 1e-9);
-        previous = x;
-      }
+  it('never runs past the new view', () => {
+    const walk = walkFrom(0.3);
+    let previous = 0;
+    for (let t = 0; t <= walk.endsAt; t += 0.01) {
+      const { x } = walk.along(t);
+      expect(x).toBeGreaterThanOrEqual(previous - 1e-9);
+      expect(x).toBeLessThanOrEqual(quick + 1e-9);
+      previous = x;
     }
   });
 
@@ -173,34 +185,24 @@ describe('SwitchWalk', () => {
     // distance from it. A beat: 0.35 s.
     const lock = 0.03;
     const beat = 0.35;
-    for (const readyAt of [0.05, 1, 2.5, 5]) {
-      const walk = walkReadyAt(readyAt);
-      const done = walk.pose(walk.endsAt);
-      // The last moment it wasn't yet locked on (close along the wall and in depth).
-      let lockedAt = walk.endsAt;
-      for (let t = walk.endsAt; t >= 0; t -= 0.005) {
-        const pose = walk.pose(t);
-        if (Math.abs(pose.x - done.x) > lock * W || pose.z - end > lock * end) break;
-        lockedAt = t;
-      }
-      expect(walk.endsAt - lockedAt).toBeLessThanOrEqual(beat);
+    const walk = walkFrom(0.3);
+    const done = walk.pose(walk.endsAt);
+    // The last moment it wasn't yet locked on (close along the wall and in depth).
+    let lockedAt = walk.endsAt;
+    for (let t = walk.endsAt; t >= 0; t -= 0.005) {
+      const pose = walk.pose(t);
+      if (Math.abs(pose.x - done.x) > lock * W || pose.z - end > lock * end) break;
+      lockedAt = t;
     }
-  });
-
-  it('lifts into 3D from when it takes over from the 2D wall, flat until then', () => {
-    const walk = new SwitchWalk('right', W, T);
-    walk.liftFrom(0.6);
-    expect(walk.pose(0.6).depth).toBe(0);
-    expect(walk.pose(0.6 + T.switchLiftSeconds).depth).toBe(1);
-    expect(walk.liftedAt).toBeCloseTo(0.6 + T.switchLiftSeconds, 9);
+    expect(walk.endsAt - lockedAt).toBeLessThanOrEqual(beat);
   });
 
   it('moves and turns continuously, with no jumps in place, speed or heading', () => {
-    for (const readyAt of [0.05, 0.7, 1.3, 4]) {
-      const walk = walkReadyAt(readyAt);
+    for (const direction of directions) {
+      const walk = walkFrom(0.7, direction);
       let previous = walk.pose(0);
       let previousV = 0;
-      for (let t = 0.001; t <= walk.endsAt; t += 0.001) {
+      for (let t = 0.001; t <= walk.endsAt + 0.1; t += 0.001) {
         const pose = walk.pose(t);
         const { v } = walk.along(t);
         expect(Math.hypot(pose.x - previous.x, pose.z - previous.z)).toBeLessThan(0.05);

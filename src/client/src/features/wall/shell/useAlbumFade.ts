@@ -7,11 +7,11 @@ const ALBUM_FADE_IN_MS = 200;
 const ALBUM_FADE_GIVE_UP_MS = 10_000;
 
 /**
- * Picking other albums fades the wall to black, swaps the albums
- * underneath once it's dark, and fades back once the new wall is up, as a
- * new spacing does (Michael, 2026-11-24: "enable the fade as the default
- * for now"). Before the wall is up, or with reduced motion, the albums
- * just switch.
+ * Where walking between albums is turned off (see useWalkthroughs), picking
+ * other albums fades the wall to black, swaps the albums underneath once
+ * it's dark, and fades back once the new wall is up, as a new spacing does
+ * (Michael, 2026-11-24). Before the wall is up, or with reduced motion, the
+ * albums just switch.
  */
 export function useAlbumFade({
   veilRef,

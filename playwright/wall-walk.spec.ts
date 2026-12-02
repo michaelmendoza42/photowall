@@ -8,9 +8,10 @@ import { INTRO_SEEN_KEY, WALKTHROUGHS_KEY } from "./introSeen.js";
 // marble column and up to the new albums, with nothing loading in on the way,
 // and the new 2D wall takes over. Picking again before the new albums are
 // placed heads for that pick instead; after, the picker waits until the walk
-// arrives. Reduced motion switches straight away. The walk is behind a feature
-// flag (off by default, 2026-11-24): these turn it on; by default picking another
-// album fades to black and back instead.
+// arrives. Reduced motion switches straight away. The walk is on by default
+// (2026-12-01) and can be turned off per browser, when picking another album
+// fades to black and back instead. Specs start with it off (introSeen.ts):
+// these turn it on.
 
 test.beforeEach(async ({ page }) => {
 	// A returning visitor (no intro), with the walk between albums turned on.
@@ -65,6 +66,18 @@ test("picking another album walks to it in 3D, then the new wall takes over", as
 	await expect(walk).toHaveCount(0, { timeout: 180_000 });
 	await expect(page.getByTestId("wall-shell")).not.toHaveAttribute("data-walkthrough", /.+/);
 	await expect.poll(() => shownDirectories(page), { timeout: 30_000 }).toEqual(["2024/wedding-anna"]);
+});
+
+test("with nothing saved in this browser, picking another album walks (it's the default)", async ({ page }) => {
+	test.setTimeout(240_000);
+	await page.addInitScript((walks) => localStorage.removeItem(walks), WALKTHROUGHS_KEY);
+	await openReadyWall(page);
+	await pickAlbum(page, "2024/wedding-anna");
+	await expect(page.getByTestId("wall-intro")).toHaveAttribute("data-walk-kind", "switch", { timeout: 60_000 });
+	// Skipped, it lands on the new albums.
+	await page.getByTestId("wall-intro-skip").click();
+	await expect(page.getByTestId("wall-intro")).toHaveCount(0, { timeout: 30_000 });
+	await expect.poll(() => shownDirectories(page), { timeout: 60_000 }).toEqual(["2024/wedding-anna"]);
 });
 
 test("the walk stands still with a small Loading… until its photos are in, then walks", async ({ page }) => {
@@ -139,9 +152,9 @@ test("with reduced motion, picking another album switches straight away", async 
 	await expect.poll(() => shownDirectories(page), { timeout: 60_000 }).toEqual(["2024/wedding-anna"]);
 });
 
-test.describe("with the walk flag off (the default)", () => {
+test.describe("with the walk turned off in this browser", () => {
 	test.beforeEach(async ({ page }) => {
-		await page.addInitScript((walks) => localStorage.removeItem(walks), WALKTHROUGHS_KEY);
+		await page.addInitScript((walks) => localStorage.setItem(walks, "off"), WALKTHROUGHS_KEY);
 	});
 
 	test("picking another album fades to black and back, with no walk", async ({ page }) => {
