@@ -123,6 +123,12 @@ export function useFocusedPhotoSession({
 
   const showUpdated = useCallback((photo: PhotoQueryRecord) => {
     setFocusedPhoto((prev) => updateFocusedPhoto(prev, photo));
+    // The queue too, for a photo the view has already stepped past.
+    setReviewQueue((queue) =>
+      queue && queue.photos.some((p) => p.id === photo.id)
+        ? { ...queue, photos: queue.photos.map((p) => (p.id === photo.id ? photo : p)) }
+        : queue,
+    );
   }, []);
 
   const reviewMarkMutate = reviewMark.mutate;

@@ -148,6 +148,66 @@ test('flag mode flags photos with a click, and the queue reviews them in the pho
   expect(await queueIds(page.request)).toEqual([]);
 });
 
+test('in the queue, next by button, key or swipe marks the photo processed; going back doesn\'t', async ({ page }) => {
+  await curatorWall(page);
+  for (const id of (await queueCandidates(page.request)).slice(0, 4)) {
+    await page.request.post(`/api/curation/photos/${id}/flag`, { data: { flagged: true } });
+  }
+  const queue = await queueIds(page.request);
+  expect(queue).toHaveLength(4);
+  const processed = async (id: string) => (await photo(page.request, id)).review?.processed === true;
+
+  await openCuratorMenu(page);
+  await page.getByTestId('review-start').click();
+  const modal = page.getByTestId('focused-photo-modal');
+  await expect(modal).toHaveAttribute('data-photo-id', queue[0]!);
+
+  // The photo view's next button.
+  await page.getByTestId('focused-photo-next').click();
+  await expect(modal).toHaveAttribute('data-photo-id', queue[1]!);
+  await expect(page.getByTestId('review-position')).toHaveText('2 / 4');
+  await expect.poll(() => processed(queue[0]!)).toBe(true);
+
+  // The arrow key.
+  await page.keyboard.press('ArrowRight');
+  await expect(modal).toHaveAttribute('data-photo-id', queue[2]!);
+  await expect.poll(() => processed(queue[1]!)).toBe(true);
+
+  // A sideways trackpad swipe.
+  await trackpadPush(page);
+  await expect(modal).toHaveAttribute('data-photo-id', queue[3]!);
+  await expect.poll(() => processed(queue[2]!)).toBe(true);
+
+  // Back doesn't mark the photo left, and the one returned to shows processed.
+  await page.keyboard.press('ArrowLeft');
+  await expect(modal).toHaveAttribute('data-photo-id', queue[2]!);
+  await expect(page.getByTestId('review-processed-mark')).toBeVisible();
+  expect(await processed(queue[3]!)).toBe(false);
+
+  // Next on the last photo marks it and ends the review.
+  await page.keyboard.press('ArrowRight');
+  await expect(modal).toHaveAttribute('data-photo-id', queue[3]!);
+  await page.getByTestId('focused-photo-next').click();
+  await expect(modal).toHaveCount(0);
+  await expect(page.getByTestId('curation-toast')).toContainText('Review done: 4 photos');
+  await expect.poll(() => processed(queue[3]!)).toBe(true);
+  expect(await queueIds(page.request)).toEqual([]);
+});
+
+/** A quick two-finger sideways push on the trackpad, fingers moving left. */
+async function trackpadPush(page: Page): Promise<void> {
+  await page.evaluate(async () => {
+    const frame = () => new Promise((resolve) => requestAnimationFrame(resolve));
+    for (const deltaX of [20, 40, 60, 60, 40, 20, 10, 5]) {
+      document
+        .querySelector('[data-testid="focused-photo-image"]')!
+        .dispatchEvent(new WheelEvent('wheel', { deltaX, bubbles: true, cancelable: true }));
+      await frame();
+    }
+    await new Promise((resolve) => setTimeout(resolve, 400));
+  });
+}
+
 test('processed photos can be left off the curator\'s wall', async ({ page }) => {
   await curatorWall(page);
   const processed = (await allPhotos(page.request)).filter((p) => p.review?.processed).map((p) => p.id);

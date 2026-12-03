@@ -136,7 +136,7 @@ The MVP is a trusted-LAN, Docker-run app with no internet-facing exposure. Viewi
 - Review covers the albums on the wall, or the whole library, switched in the Review section and remembered on that browser (Michael, 2026-11-19: "yes").
 - Flag mode: while it's on, clicking a photo on the wall flags it for review (or unflags it) instead of opening it, with an Undo; F or the "Flag mode" badge at the top turns it off. A flagged or processed photo shows a small ⚑ or ✓ on its hover pop, for the curator only. Michael on 2026-11-19: "a way to flag photos quickly while on the wall (new mode? select or something and clicking a photo marks it)".
 - The review queue is every flagged photo that isn't processed, plus every photo the curator flagged by hand that they haven't dealt with since. "Review" opens it in the photo view, one photo at a time, with its position, its flags (Faces, Crooked with the angle, Flagged by you) and the album it's from, all in a bar at the bottom. In the queue every curator button sits in that bar too (Favorite, Make featured, Frame, Make private, Edit, Hide), with Auto straighten (T), which opens the editor with Auto: General already applied (Save keeps it), and Flag. Michael on 2026-11-19: "the editor/queue should take place in the lightbox so the flagged photo can be edited directly", "in this mode, let's have all the edit buttons live at the bottom as well", "it should come with an "auto straighten" option".
-- In the queue, doing anything to a photo (starring, featuring, framing, making it private, editing, hiding) marks it processed, which also takes off the curator's own flag, so it won't come back in the queue; the view stays on the photo so more can be done to it. One button moves on: "Processed · next" (or D) marks the photo processed and steps to the next; once the photo is processed it reads "Next". After the last photo the review ends. Michael on 2026-11-19: "should be processed, next", "we don't auto next. just auto mark as processed (done) so that i don't have to see the photo in the queue anymore".
+- In the queue, doing anything to a photo (starring, featuring, framing, making it private, editing, hiding) marks it processed, which also takes off the curator's own flag, so it won't come back in the queue; the view stays on the photo so more can be done to it. One button moves on: "Processed · next" (or D) marks the photo processed and steps to the next; once the photo is processed it reads "Next". After the last photo the review ends. Michael on 2026-11-19: "should be processed, next", "we don't auto next. just auto mark as processed (done) so that i don't have to see the photo in the queue anymore". Moving on any other way marks the photo processed too: the photo view's next button, the → key, a swipe or a sideways trackpad swipe; on the last photo they end the review as well. Going back to an earlier photo marks nothing (Michael, 2026-12-03: "while in the process queue, swiping or clicking next should mark it as processed").
 - Outside the queue, Mark processed (D), Flag and Auto straighten sit in the photo view's menu with the other curator buttons, in the row along the bottom, with the photo's flags above them. The queue keeps its bar at the bottom.
 - "Hide processed photos" leaves processed photos off the curator's wall, remembered on that browser; guests' walls never change (Michael, 2026-11-19: "a way to exclude processed (defined later) photos").
 
@@ -199,6 +199,10 @@ The MVP is a trusted-LAN, Docker-run app with no internet-facing exposure. Viewi
 - `../system/photo-library-source-and-runtime.md`
 
 ## Changelog
+
+### 2026-12-03 (next marks processed in the queue)
+
+- In the review queue, the photo view's next button, the → key, a swipe or a sideways trackpad swipe mark the photo processed as they move on, as "Processed · next" does; going back marks nothing (requested by Michael, 2026-12-03).
 
 ### 2026-11-30 (featured photos stop shrinking the wall)
 

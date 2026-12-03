@@ -405,7 +405,7 @@ export function WallShell({ pinEntryRoute, shareId }: WallShellProps): JSX.Eleme
         <FocusedPhotoLightbox
           photo={focusedPhoto.photo}
           onClose={photoView.close}
-          onNext={photoView.next}
+          onNext={review.queueNext ?? photoView.next}
           onPrevious={photoView.previous}
           curatorAction={curation.curatorAction}
           curatorStar={curation.curatorStar}

@@ -50,6 +50,8 @@ export interface Review {
   toggleFlag: (photo: PhotoQueryRecord) => void;
   /** The photo view's review controls for the focused photo. */
   photoReview: FocusedPhotoLightboxProps['review'];
+  /** Reviewing: the photo view's next (button, swipe or key) marks the photo processed and moves on. */
+  queueNext: (() => void) | undefined;
   /** The curator menu's review section. */
   controls: ReviewControls;
 }
@@ -177,6 +179,30 @@ export function useReview({
     });
   }, [stepFocus, closeFocus, reviewQueueRef, setToast]);
 
+  // Next in the queue (the button, a swipe or the key) marks the photo
+  // processed as it moves on, without waiting for the server so a swipe
+  // slides straight in.
+  const queueNext = useCallback(() => {
+    const queue = reviewQueueRef.current;
+    const photo = queue?.photos[queue.index];
+    if (!photo) return;
+    // Marking it also takes off the curator's own flag.
+    if (photo.review?.processed !== true || photo.review.flags.includes('manual')) {
+      reviewMarkMutate(
+        { photoId: photo.id, processed: true },
+        {
+          onSuccess: (result) => showUpdated(result.photo),
+          onError: (err) =>
+            setToast({
+              message: `Could not mark ${photo.filename} processed: ${err.message}`,
+              tone: 'error',
+            }),
+        },
+      );
+    }
+    advanceReview();
+  }, [reviewQueueRef, reviewMarkMutate, showUpdated, setToast, advanceReview]);
+
   const focusedPhotoRecord = focusedPhoto.photo;
   const photoReview = useMemo(() => {
     if (!focusedPhotoRecord || !canCurate) return undefined;
@@ -246,7 +272,14 @@ export function useReview({
     onHideProcessedChange: settings.onHideProcessedChange,
   };
 
-  return { flagMode, setFlagMode, toggleFlag, photoReview, controls };
+  return {
+    flagMode,
+    setFlagMode,
+    toggleFlag,
+    photoReview,
+    queueNext: reviewQueue && canCurate ? queueNext : undefined,
+    controls,
+  };
 }
 
 function readStored(key: string): string | null {
