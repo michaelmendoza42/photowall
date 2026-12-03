@@ -1427,7 +1427,15 @@ function hangSpiral(
 
   /** The wall as hung so far, in wall px. */
   function result(): Hung {
+    const hanging = frames.length;
     frames = frames.filter((frame) => !frame.gone);
+    // A frame's id is its place in `frames`, and the index holds those
+    // places: a trial's `finish` hangs more after this, so both have to
+    // match the shorter list.
+    if (frames.length !== hanging) {
+      frames.forEach((frame, at) => (frame.id = at));
+      reindex();
+    }
 
     const wall = bounds!;
     const worldWidth = wall.w * cell;

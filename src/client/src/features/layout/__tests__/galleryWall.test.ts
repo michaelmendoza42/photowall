@@ -3,6 +3,7 @@ import type { PhotoQueryRecord } from '../../../../../shared/api/photos.js';
 import { buildWallLayout, featuredBoxSide } from '../wallLayout.js';
 import type { PackedTile } from '../packer.js';
 import { measureWall } from '../wallMetrics.js';
+import { createLoopJoinCrashAlbum } from './fixtures/loopJoinCrash.js';
 
 function photo(index: number, seed: number, starredEvery = 9): PhotoQueryRecord {
   const r = (index * seed) % 100;
@@ -269,5 +270,22 @@ describe('framed gallery wall', () => {
     const wall = framedWall(photos);
     expect(performance.now() - started).toBeLessThan(3000);
     expect(tilesOf(wall).filter((tile) => !tile.duplicate)).toHaveLength(photos.length);
+  });
+
+  it('hangs the loop\'s joins on a large album whose trial hanging took frames down', () => {
+    // Its featured photos lead to frames being taken down before the joins
+    // are hung; those were then looked up at stale places and the wall
+    // never drew (2022/New York, 2026-12-03).
+    const photos = createLoopJoinCrashAlbum();
+    const referenceWidth = 900;
+    const side = featuredBoxSide(referenceWidth);
+    const wall = buildWallLayout({
+      photos,
+      referenceWidth,
+      featuredBox: { width: side, height: side },
+      featuredPhotoIds: new Set(photos.filter((p) => p.featured).map((p) => p.id)),
+      spacing: 'framed',
+    });
+    expect(new Set(tilesOf(wall).map((tile) => tile.photoId))).toEqual(new Set(photos.map((p) => p.id)));
   });
 });
