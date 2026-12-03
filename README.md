@@ -1,10 +1,16 @@
 # photo-wall
 
-Last edited: 2026-10-22
+Last edited: 2026-12-03
 
 Minimal Docker-run web app for browsing a configured photo library on the home LAN as a large, gapless photo wall.
 
 Created by Michael Mendoza ([@michaelmendoza42](https://github.com/michaelmendoza42)). MIT licensed; see [LICENSE](LICENSE).
+
+![Zooming and panning the photo wall: framed photos hung as a gallery wall](docs/images/wall-browse.webp)
+
+Picking another album walks down the hall to it in 3D:
+
+![Walking from one album's wall to another's down a hall under a glass vault](docs/images/wall-walk.webp)
 
 ## Quick start
 
