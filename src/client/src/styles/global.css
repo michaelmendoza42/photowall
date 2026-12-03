@@ -1398,7 +1398,8 @@ button.album-tree__disclosure:focus-visible {
 .curation-toast {
 	position: fixed;
 	left: 50%;
-	bottom: clamp(1rem, 4vw, 2rem);
+	/* Top center: the review queue's controls sit at the bottom center. */
+	top: calc(env(safe-area-inset-top, 0px) + clamp(1rem, 4vw, 2rem));
 	transform: translateX(-50%);
 	/* Above the focused-photo lightbox portal (--yarl__portal_zindex). */
 	z-index: 10000;
