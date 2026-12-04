@@ -43,8 +43,11 @@ ENV NODE_ENV=production \
 COPY --from=build /app/package.json ./package.json
 COPY --from=build /app/node_modules ./node_modules
 COPY --from=build /app/dist ./dist
-# The review scan's face detector model.
+# The review scan's face detector model. Readable by the app's user
+# whatever modes the build context has: the deploy's checkout of the
+# pushed commit can leave files readable by their owner only.
 COPY models ./models
+RUN chmod -R a+rX models
 
 VOLUME ["/photos", "/data", "/curation"]
 EXPOSE 3001
