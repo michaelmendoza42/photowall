@@ -36,7 +36,6 @@ import { WallSunlight } from "./WallSunlight.js";
 import { wallPixelRatio, wallTileZOrder, wallUsesMiniThumbnails, type PixiSceneTileInput } from "./pixiScene.js";
 import type { IntroWallSource } from "./intro/introSprites.js";
 import { WallZoomControls } from "./WallZoomControls.js";
-import { ZoomDebugReadout } from "./ZoomDebugReadout.js";
 import { useTouchPinchZoom } from "./useTouchPinchZoom.js";
 import {
 	DEFAULT_WALL_ZOOM,
@@ -1289,7 +1288,6 @@ export function WallCanvas(props: WallCanvasProps): JSX.Element {
 				onZoomOut={() => changeZoom(1 / 1.25)}
 				onZoomIn={() => changeZoom(1.25)}
 			/>
-			<ZoomDebugReadout zoom={zoom} minZoom={minZoom} />
 
 			{/*
         Interaction bridge: Pixi owns the visible wall, while a

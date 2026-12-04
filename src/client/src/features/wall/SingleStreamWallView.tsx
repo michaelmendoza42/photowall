@@ -30,7 +30,6 @@ import { wallPixelRatio, wallUsesMiniThumbnails, type PixiSceneTileInput } from 
 import type { IntroWallSource } from "./intro/introSprites.js";
 import { WallSunlight } from "./WallSunlight.js";
 import { WallZoomControls } from "./WallZoomControls.js";
-import { ZoomDebugReadout } from "./ZoomDebugReadout.js";
 import { useTouchPinchZoom } from "./useTouchPinchZoom.js";
 import {
 	clampZoom,
@@ -913,7 +912,6 @@ export function SingleStreamWallView(
 				onZoomOut={() => changeZoom(1 / 1.25)}
 				onZoomIn={() => changeZoom(1.25)}
 			/>
-			<ZoomDebugReadout zoom={zoom} minZoom={minZoom} />
 
 			<div
 				className="wall-canvas__world wall-canvas__world--hit-targets"
